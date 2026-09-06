@@ -11,6 +11,7 @@
 //! scheme/yaml.rs             the only reader of a scheme's YAML
 //! scheme/convert.rs          Converted, ConvertError, convert
 //! scheme/convert/base16.rs   Family, the base16 and base24 mapping tables
+//! scheme/convert/tinted8.rs  the tinted8 mapping tables
 //! ```
 //!
 //! `docs/schemes.md` decides that the system comes from the directory the file sits in and
@@ -279,6 +280,9 @@ impl Scheme {
 ///
 /// `docs/schemes.md` records both: three of the four files spell the name as `family` plus
 /// `style` and `nord.yaml` spells it as `name`.
+///
+/// Read here and by `convert::tinted8`, so what `search` prints and what `meta.name` holds
+/// are one rule and cannot drift apart.
 ///
 /// # Errors
 ///

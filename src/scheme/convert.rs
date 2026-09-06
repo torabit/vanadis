@@ -21,6 +21,7 @@ use crate::theme::Variant;
 use crate::token::TokenPath;
 
 mod base16;
+mod tinted8;
 
 pub use base16::Family;
 
@@ -77,12 +78,6 @@ pub enum ConvertError {
         #[from]
         source: Problem,
     },
-    /// The system is one vanadis reads but does not convert yet.
-    #[error("`{system}` is not a scheme system vanadis converts")]
-    Unsupported {
-        /// The system the caller asked for.
-        system: System,
-    },
     /// The palette is missing a slot the scheme's own family requires.
     #[error("the {family} palette does not carry `{slot}`")]
     Slot {
@@ -99,28 +94,50 @@ pub enum ConvertError {
         /// The value as the scheme writes it.
         value: String,
     },
+    /// A key the scheme writes cannot become a token.
+    #[error("`{key}` cannot be a token: `{segment}` is not a token segment")]
+    Segment {
+        /// The key the scheme writes.
+        key: String,
+        /// The part of it that is not a segment.
+        segment: String,
+    },
+    /// Two of the scheme's keys reach one token.
+    #[error("the scheme writes `{path}` twice")]
+    Duplicate {
+        /// The token both keys reach.
+        path: TokenPath,
+    },
+    /// A key uses a segment the converter's own encoding has already spoken for.
+    #[error("`{key}` uses `{segment}`, which is reserved for a theming property's own colour")]
+    Reserved {
+        /// The key the scheme writes, up to and including the reserved segment.
+        key: String,
+        /// The segment it may not use.
+        segment: &'static str,
+    },
 }
 
 /// Converts the bytes of an upstream scheme of `system` into the theme model.
 ///
-/// `system` is the caller's and not the file's. base16 and base24 are what this converts
-/// today, both through the base16 family converter; tinted8 is
-/// [`ConvertError::Unsupported`].
+/// `system` is the caller's and not the file's. base16 and base24 go through the base16
+/// family converter and tinted8 through its own. The file's own `system` key is read by
+/// neither, so a base16 scheme written for the 0.9 spec, which writes its display name
+/// under `scheme`, reaches the same converter as one written for the current spec.
 ///
 /// # Errors
 ///
-/// Returns [`ConvertError`] when the bytes are not UTF-8, are not a YAML mapping, name a
-/// system this does not convert, omit a field or a palette slot that system requires, or
-/// write a palette entry that is not `#rrggbb`.
+/// Returns [`ConvertError`] when the bytes are not UTF-8, are not a YAML mapping, omit a
+/// field or a palette entry that system requires, write a key that cannot become a token,
+/// or write a colour that is not `#rrggbb`.
 pub fn convert(system: System, bytes: &[u8]) -> Result<Converted, ConvertError> {
     let text = std::str::from_utf8(bytes).map_err(|source| ConvertError::Utf8 { source })?;
-    let family = match system {
-        System::Base16 => Family::Base16,
-        System::Base24 => Family::Base24,
-        System::Tinted8 => return Err(ConvertError::Unsupported { system }),
-    };
     let document = yaml::document(text)?;
-    base16::convert(&document, family)
+    match system {
+        System::Base16 => base16::convert(&document, Family::Base16),
+        System::Base24 => base16::convert(&document, Family::Base24),
+        System::Tinted8 => tinted8::convert(&document),
+    }
 }
 
 /// Which background a scheme is written for, taken from the scheme or read off `base00`.
@@ -310,14 +327,22 @@ mod tests {
         ));
     }
 
+    /// A base16 scheme written for the 0.9 spec carries its display name under `scheme`.
+    /// That key is tinted8's header block and nothing at all in a base16 file, so a base16
+    /// conversion reads past it rather than failing on its type. The conversion gets as far
+    /// as the palette, which is where this file stops carrying anything.
     #[test]
-    fn reports_a_system_it_does_not_convert_yet() {
-        let source = b"scheme:\n  name: \"A\"\n  author: \"a\"\nvariant: \"dark\"\n";
+    fn converts_a_base16_scheme_that_writes_a_legacy_scheme_key() {
+        let source = concat!(
+            "scheme: \"Gruvbox dark, hard\"\n",
+            "name: \"Gruvbox dark, hard\"\n",
+            "author: \"Dawid Kurek\"\n",
+            "variant: \"dark\"\n",
+            "palette:\n  base01: \"#3c3836\"\n",
+        );
         assert!(matches!(
-            convert(System::Tinted8, source),
-            Err(ConvertError::Unsupported {
-                system: System::Tinted8
-            })
+            convert(System::Base16, source.as_bytes()),
+            Err(ConvertError::Slot { ref slot, .. }) if slot == "base00"
         ));
     }
 }

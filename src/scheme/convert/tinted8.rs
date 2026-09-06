@@ -293,7 +293,9 @@ pub(super) fn convert(document: &Yaml<'_>) -> Result<Converted, ConvertError> {
 
     for required in REQUIRED {
         if !yaml::writes(palette, required) {
-            return Err(Problem::Missing(required).into());
+            return Err(ConvertError::Required {
+                key: format!("palette.{required}"),
+            });
         }
     }
 
@@ -772,21 +774,33 @@ mod tests {
     }
 
     /// The display name is [`tinted8_name`]'s, which the catalogue reads the same header
-    /// by. A file writing only `family` names itself in neither spelling.
+    /// by, so a header naming itself in neither spelling is [`Problem::Missing`].
     #[test]
     fn reports_a_scheme_that_names_itself_in_neither_way() {
-        for header in ["", "  family: \"Gruvbox\"\n"] {
-            let text = minimal().replace("  name: \"Test\"\n", header);
-            assert!(
-                matches!(
-                    convert(&text),
-                    Err(ConvertError::Invalid {
-                        source: Problem::Missing("scheme.name")
-                    })
-                ),
-                "{header:?}"
-            );
-        }
+        let text = minimal().replace("  name: \"Test\"\n", "");
+        assert!(matches!(
+            convert(&text),
+            Err(ConvertError::Invalid {
+                source: Problem::Missing("scheme.name")
+            })
+        ));
+    }
+
+    /// `family` with no `style` is one of the two spellings half-written. `docs/schemes.md`
+    /// reads a tinted8 name as `name`, or as `family` and `style` joined by a space, and as
+    /// nothing else. The converter and the catalogue read that header through one function,
+    /// so what is pinned here is the equality of their two answers rather than each answer
+    /// on its own.
+    #[test]
+    fn answers_a_family_without_a_style_as_the_catalogue_does() {
+        let text = minimal().replace("  name: \"Test\"\n", "  family: \"Gruvbox\"\n");
+        let converted = match convert(&text) {
+            Err(ConvertError::Invalid { source }) => source,
+            other => panic!("{other:?}"),
+        };
+        let parsed = crate::scheme::Scheme::parse(System::Tinted8, "gruvbox", &text).unwrap_err();
+        assert_eq!(converted, Problem::Missing("scheme.name"));
+        assert_eq!(converted, parsed);
     }
 
     #[test]
@@ -828,9 +842,7 @@ mod tests {
         let text = minimal().replace("  magenta: \"#000005\"\n", "");
         assert!(matches!(
             convert(&text),
-            Err(ConvertError::Invalid {
-                source: Problem::Missing("magenta")
-            })
+            Err(ConvertError::Required { ref key }) if key == "palette.magenta"
         ));
     }
 

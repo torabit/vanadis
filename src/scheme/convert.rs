@@ -94,6 +94,16 @@ pub enum ConvertError {
         /// The value as the scheme writes it.
         value: String,
     },
+    /// The palette does not carry a colour the scheme's system requires by name.
+    ///
+    /// Separate from [`ConvertError::Slot`], which names the base16 family the slot is
+    /// required by. tinted8 has no family and names its colours instead of numbering them,
+    /// so what this reports is the qualified key the converter looked under.
+    #[error("the scheme does not carry `{key}`")]
+    Required {
+        /// The key that is not written, qualified by the block it sits in.
+        key: String,
+    },
     /// A key the scheme writes cannot become a token.
     #[error("`{key}` cannot be a token: `{segment}` is not a token segment")]
     Segment {

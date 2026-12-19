@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use vanadis::{Config, TargetName, Variant};
+use vanadis::{Config, ConfigError, TargetName, Variant};
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).to_owned()
@@ -58,4 +58,19 @@ fn expands_an_output_path_against_the_home_directory() {
         config.targets()[0].output(),
         Path::new("/home/ada/.config/bat/themes/vanadis.tmTheme")
     );
+}
+
+#[test]
+fn names_a_platform_outside_the_vocabulary_in_the_error() {
+    let source = "[[targets]]\nname = \"ghostty\"\ntemplate = \"t.in\"\noutput = \"o\"\n\
+                  platforms = [\"MacOS\"]\n";
+    let error = Config::parse(
+        Path::new("/cfg/config.toml"),
+        source,
+        Path::new("/cfg"),
+        Some(Path::new("/home/ada")),
+    )
+    .unwrap_err();
+    assert!(matches!(error, ConfigError::Invalid { .. }));
+    assert!(error.to_string().contains("MacOS"), "{error}");
 }

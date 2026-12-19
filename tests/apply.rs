@@ -4,10 +4,13 @@
 //! `cycle` is `apply` reached by a different route, so it is here rather than in a file of
 //! its own: it shares the fixture, the harness and everything after the theme is chosen.
 
+use std::fmt::Write as _;
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+
+use vanadis::{Host, Platform};
 
 /// A copy of `fixture`, and an empty state directory beside it.
 fn workspace(test: &str, fixture: &str) -> (PathBuf, PathBuf) {
@@ -63,6 +66,57 @@ fn read(path: &Path) -> String {
 
 fn mode(path: &Path) -> u32 {
     fs::metadata(path).unwrap().permissions().mode() & 0o777
+}
+
+/// This machine's own platform, or `None` when its OS is outside the four vanadis knows.
+///
+/// `platforms` is a closed vocabulary and every machine is exactly one of the four, so a
+/// fixture naming a platform statically is right on one machine and wrong on the other
+/// three. The two tests below ask this instead, and build their `platforms` value from the
+/// answer.
+fn host_platform() -> Option<Platform> {
+    Host::detect().platform()
+}
+
+/// A platform that is not `host`, so a target naming it is always passed over here.
+fn foreign(host: Platform) -> Platform {
+    [
+        Platform::MacOs,
+        Platform::Linux,
+        Platform::Wsl,
+        Platform::Windows,
+    ]
+    .into_iter()
+    .find(|&platform| platform != host)
+    .unwrap()
+}
+
+/// One `[[targets]]` entry per `(name, platform)` pair, each writing to `out/{name}.conf`.
+/// `None` omits the `platforms` key, so the target runs everywhere; `Some` writes it as that
+/// one platform.
+fn platforms_config(targets: &[(&str, Option<Platform>)]) -> String {
+    targets
+        .iter()
+        .copied()
+        .map(|(name, platform)| {
+            let mut entry = format!(
+                "[[targets]]\nname = \"{name}\"\ntemplate = \"templates/simple.in\"\noutput = \"out/{name}.conf\"\n"
+            );
+            if let Some(platform) = platform {
+                let _ = writeln!(entry, "platforms = [\"{platform}\"]");
+            }
+            entry
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// A copy of `tests/fixtures/platforms` (a template and a theme, no checked-in
+/// `config.toml`), with `toml` written in as the config this test needs.
+fn platforms_tree(test: &str, toml: &str) -> (PathBuf, PathBuf) {
+    let (config, state) = workspace(test, "platforms");
+    fs::write(config.join("config.toml"), toml).unwrap();
+    (config, state)
 }
 
 #[test]
@@ -516,7 +570,16 @@ fn does_not_follow_an_output_that_is_itself_a_link() {
 
 #[test]
 fn apply_writes_nothing_for_a_target_this_machine_does_not_run() {
-    let (config, state) = workspace("apply-platforms-off", "platforms");
+    let Some(host) = host_platform() else {
+        eprintln!(
+            "SKIPPED apply_writes_nothing_for_a_target_this_machine_does_not_run: this \
+             machine's OS is outside the four platforms vanadis knows"
+        );
+        return;
+    };
+    let toml = platforms_config(&[("ghostty", Some(foreign(host))), ("nvim", Some(host))]);
+    let (config, state) = platforms_tree("apply-platforms-off", &toml);
+
     let output = vanadis(&config, &state, &["apply", "paper-light"]);
     assert!(output.status.success(), "{}", stderr(&output));
     assert!(!config.join("out/ghostty.conf").exists());
@@ -525,7 +588,17 @@ fn apply_writes_nothing_for_a_target_this_machine_does_not_run() {
 
 #[test]
 fn apply_on_a_config_of_only_foreign_targets_writes_the_state_file() {
-    let (config, state) = workspace("apply-platforms-foreign", "platforms-foreign");
+    let Some(host) = host_platform() else {
+        eprintln!(
+            "SKIPPED apply_on_a_config_of_only_foreign_targets_writes_the_state_file: this \
+             machine's OS is outside the four platforms vanadis knows"
+        );
+        return;
+    };
+    let elsewhere = foreign(host);
+    let toml = platforms_config(&[("one", Some(elsewhere)), ("two", Some(elsewhere))]);
+    let (config, state) = platforms_tree("apply-platforms-foreign", &toml);
+
     let output = vanadis(&config, &state, &["apply", "paper-light"]);
     assert!(output.status.success(), "{}", stderr(&output));
 

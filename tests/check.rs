@@ -4,9 +4,12 @@
 //! points at `tests/fixtures/templates/` and `tests/fixtures/expected/`, and the helper
 //! below copies both in beside it. Golden data is written in one place only.
 
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+
+use vanadis::{Host, Platform};
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).to_owned()
@@ -30,6 +33,57 @@ fn workspace(test: &str) -> (PathBuf, PathBuf) {
 fn tree(test: &str, fixture: &str) -> (PathBuf, PathBuf) {
     let (config, state) = workspace(test);
     copy(&fixtures().join(fixture), &config);
+    (config, state)
+}
+
+/// This machine's own platform, or `None` when its OS is outside the four vanadis knows.
+///
+/// `platforms` is a closed vocabulary and every machine is exactly one of the four, so a
+/// fixture naming a platform statically is right on one machine and wrong on the other
+/// three. Every test below asks this instead, and builds its `platforms` value from the
+/// answer, which is what makes the assertion right everywhere rather than only on CI.
+fn host_platform() -> Option<Platform> {
+    Host::detect().platform()
+}
+
+/// A platform that is not `host`, so a target naming it is always passed over here.
+fn foreign(host: Platform) -> Platform {
+    [
+        Platform::MacOs,
+        Platform::Linux,
+        Platform::Wsl,
+        Platform::Windows,
+    ]
+    .into_iter()
+    .find(|&platform| platform != host)
+    .unwrap()
+}
+
+/// One `[[targets]]` entry per `(name, platform)` pair, each writing to `out/{name}.conf`.
+/// `None` omits the `platforms` key, so the target runs everywhere; `Some` writes it as that
+/// one platform.
+fn platforms_config(targets: &[(&str, Option<Platform>)]) -> String {
+    targets
+        .iter()
+        .copied()
+        .map(|(name, platform)| {
+            let mut entry = format!(
+                "[[targets]]\nname = \"{name}\"\ntemplate = \"templates/simple.in\"\noutput = \"out/{name}.conf\"\n"
+            );
+            if let Some(platform) = platform {
+                let _ = writeln!(entry, "platforms = [\"{platform}\"]");
+            }
+            entry
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// A copy of `tests/fixtures/platforms` (a template and a theme, no checked-in
+/// `config.toml`), with `toml` written in as the config this test needs.
+fn platforms_tree(test: &str, toml: &str) -> (PathBuf, PathBuf) {
+    let (config, state) = tree(test, "platforms");
+    fs::write(config.join("config.toml"), toml).unwrap();
     (config, state)
 }
 
@@ -288,17 +342,32 @@ fn reports_the_theme_a_pinned_target_is_on() {
     assert!(stdout(&output).contains("sea-light"), "{}", stdout(&output));
 }
 
-// A target off on this machine is not a `missing` finding, and the count says so.
-// The fixture config carries one target with platforms = ["macos"]; CI runs linux.
+/// A target named for this machine's own platform, and one named for a platform that is
+/// not: the first is always kept here, the second is always passed over.
+fn off_and_kept(host: Platform) -> String {
+    platforms_config(&[("ghostty", Some(foreign(host))), ("nvim", Some(host))])
+}
+
 #[test]
 fn check_passes_over_a_target_this_machine_does_not_run() {
-    let (config, state) = tree("check-platforms-off", "platforms");
+    // A target off on this machine is not a `missing` finding, and the count says so.
+    let Some(host) = host_platform() else {
+        eprintln!(
+            "SKIPPED check_passes_over_a_target_this_machine_does_not_run: this machine's \
+             OS is outside the four platforms vanadis knows"
+        );
+        return;
+    };
+    let (config, state) = platforms_tree("check-platforms-off", &off_and_kept(host));
     let applied = vanadis(&config, &state, &["apply", "paper-light"]);
     assert!(applied.status.success(), "{}", stderr(&applied));
 
     let output = vanadis(&config, &state, &["check", "paper-light"]);
     assert!(output.status.success(), "{}", stdout(&output));
-    assert_eq!(stdout(&output), "checked 1 target, 1 off on linux\n");
+    assert_eq!(
+        stdout(&output),
+        format!("checked 1 target, 1 off on {host}\n")
+    );
     assert!(!stdout(&output).contains("missing"), "{}", stdout(&output));
 }
 
@@ -315,16 +384,36 @@ fn check_says_nothing_extra_when_it_passes_over_nothing() {
 
 #[test]
 fn check_on_a_config_of_only_foreign_targets_is_clean() {
-    // Review Focus: "checked 0 targets, 2 off on linux", exit 0.
-    let (config, state) = tree("check-platforms-foreign", "platforms-foreign");
+    // Review Focus: "checked 0 targets, N off on {host}", exit 0.
+    let Some(host) = host_platform() else {
+        eprintln!(
+            "SKIPPED check_on_a_config_of_only_foreign_targets_is_clean: this machine's OS \
+             is outside the four platforms vanadis knows"
+        );
+        return;
+    };
+    let elsewhere = foreign(host);
+    let toml = platforms_config(&[("one", Some(elsewhere)), ("two", Some(elsewhere))]);
+    let (config, state) = platforms_tree("check-platforms-foreign", &toml);
+
     let output = vanadis(&config, &state, &["check", "paper-light"]);
     assert!(output.status.success(), "{}", stdout(&output));
-    assert_eq!(stdout(&output), "checked 0 targets, 2 off on linux\n");
+    assert_eq!(
+        stdout(&output),
+        format!("checked 0 targets, 2 off on {host}\n")
+    );
 }
 
 #[test]
 fn check_only_naming_an_off_target_fails_and_names_the_platform() {
-    let (config, state) = tree("check-platforms-only-off", "platforms");
+    let Some(host) = host_platform() else {
+        eprintln!(
+            "SKIPPED check_only_naming_an_off_target_fails_and_names_the_platform: this \
+             machine's OS is outside the four platforms vanadis knows"
+        );
+        return;
+    };
+    let (config, state) = platforms_tree("check-platforms-only-off", &off_and_kept(host));
     let output = vanadis(
         &config,
         &state,
@@ -332,7 +421,7 @@ fn check_only_naming_an_off_target_fails_and_names_the_platform() {
     );
     assert!(!output.status.success());
     assert!(
-        stderr(&output).contains("ghostty is off on linux"),
+        stderr(&output).contains(&format!("ghostty is off on {host}")),
         "{}",
         stderr(&output)
     );

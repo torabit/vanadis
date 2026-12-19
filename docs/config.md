@@ -354,9 +354,16 @@ CI on a single runner therefore verifies one platform, and a matrix of runners v
 them. A `--platform` flag that checked another platform's targets was considered and rejected:
 the outputs it would compare against are not on the machine, so all of them report `missing`
 and the run says nothing. For the same reason the detection has no environment override. The
-filter is a pure function of the platform and the config, so the whole table is a unit test,
-and an integration test on a Linux runner reaches both answers by writing `["macos"]` and
-`["linux"]` into a fixture.
+filter is a pure function of the platform and the config, so the whole table is a unit test.
+
+A test that drives the binary instead reaches both answers by writing the fixture against the
+machine it is running on: the platform the target names is chosen as one of the four that is not
+this machine's, and the line is then asserted against this machine's own. Naming a platform
+outright does not work, and the reason is the closed vocabulary. A machine is exactly one of
+four, so `platforms = ["macos"]` is passed over on three of them and kept on the fourth, and
+`checked 1 target, 1 off on linux` is the right answer on exactly one kind of machine. Choosing
+from the host is what makes one assertion correct on all of them, and the author's own machine
+is WSL rather than the Linux the CI runner is.
 
 **`--only` naming a target that is off is an error.** `vanadis apply --only ghostty` on Linux
 is a request to write a config for a tool the machine does not have, and

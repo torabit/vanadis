@@ -12,8 +12,8 @@ use clap::{ArgGroup, Parser, Subcommand, ValueEnum};
 use vanadis::hook::snippet;
 use vanadis::init::{Answer, Binding, Colour, Draft};
 use vanadis::{
-    Cache, Catalog, Config, Disk, Environment, Paint, Plan, Shell, Stat, State, System, Target,
-    TargetName, Template, Theme, ThemeId, TokenPath, Tokens, Variant,
+    Cache, Catalog, Config, Disk, Environment, Host, Paint, Plan, Shell, Stat, State, System,
+    Target, TargetName, Template, Theme, ThemeId, TokenPath, Tokens, Variant,
 };
 
 #[derive(Parser)]
@@ -348,7 +348,14 @@ fn commit(
     dry_run: bool,
     diff: bool,
 ) -> anyhow::Result<ExitCode> {
-    let plan = vanadis::plan(config, catalog, theme, only, &environment.state_file()?)?;
+    let plan = vanadis::plan(
+        config,
+        catalog,
+        theme,
+        &Host::detect(),
+        only,
+        &environment.state_file()?,
+    )?;
     if dry_run {
         return preview(&plan, diff);
     }
@@ -446,8 +453,16 @@ fn check(
     let theme = wanted(&config, theme, variant)?;
     let only = selected(only)?;
     let state = State::load(&environment.state_file()?)?;
+    let host = Host::detect();
 
-    let report = vanadis::check(&config, &catalog, theme.as_ref(), state.as_ref(), &only)?;
+    let report = vanadis::check(
+        &config,
+        &catalog,
+        theme.as_ref(),
+        state.as_ref(),
+        &host,
+        &only,
+    )?;
 
     let mut out = std::io::stdout().lock();
     for finding in report.findings() {
@@ -459,7 +474,14 @@ fn check(
 
     let checked = report.checked();
     let plural = if checked == 1 { "" } else { "s" };
-    writeln!(out, "checked {checked} target{plural}")?;
+    let off = report.off();
+    write!(out, "checked {checked} target{plural}")?;
+    if off != 0
+        && let Some(platform) = host.platform()
+    {
+        write!(out, ", {off} off on {platform}")?;
+    }
+    writeln!(out)?;
     Ok(ExitCode::SUCCESS)
 }
 

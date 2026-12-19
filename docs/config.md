@@ -193,6 +193,7 @@ tedious, and it needs no decision recorded before then.
 | `output` | yes | path to write |
 | `reload` | no | argv to run after writing, as an array |
 | `themes` | no | `{ light = "...", dark = "..." }`, this target's own themes |
+| `platforms` | no | the machines this target runs on, as an array |
 
 `name` identifies the target, not the tool. Three of the eleven targets in the reference
 config belong to herdr, a terminal multiplexer — its config, one plugin's config, and a
@@ -265,6 +266,168 @@ Light and dark therefore flip together no matter how many targets override, whic
 point. A `themes` table without an entry for the mode being applied is an error, reported
 before anything is written.
 
+### `platforms`
+
+The machines a target runs on, when they are not all of them.
+
+```toml
+[[targets]]
+name = "ghostty"
+template = "templates/ghostty/theme.in"
+output = "~/.config/ghostty/themes/vanadis"
+platforms = ["macos"]
+```
+
+A target without the key runs everywhere. A target with it runs on the platforms it names and
+is passed over on every other one: not rendered, not written, not reloaded, not checked.
+
+This is what lets one `config.toml` serve a dotfiles repository shared by several machines,
+which is the per-OS branch vanadis exists to remove. One set of three machines and eleven
+targets splits four of them:
+
+| target | macos | linux | wsl | why |
+| --- | --- | --- | --- | --- |
+| ghostty | yes | no | no | the terminal only runs on the Mac |
+| rex | yes | no | yes | Linux runs the server, not the client |
+| rio | no | no | yes | a Windows-side terminal, reached from WSL |
+| herdr-host-colors | no | no | yes | a pty shim for ConPTY, which drops OSC 10/11 |
+
+**The platforms are `macos`, `linux`, `wsl` and `windows`, and a machine is exactly one of
+them.** The vocabulary is closed, so a name outside it is rejected when the file loads rather
+than matching nothing quietly. The names are matched exactly: `MacOS` is rejected, the way a
+`name` that is not lowercase with internal hyphens is.
+
+The same name written twice is not rejected. `platforms` is a membership test and not a list
+anything walks, so a repeat changes no answer and there is nothing for it to disagree with.
+That is why it differs from [`[cycle]`](#cycle), which rejects a repeated theme because the
+position lookup there takes the first match and the cycle can never step past it.
+
+`wsl` does not imply `linux`. A target that runs on both writes both, and a WSL-only target
+writes `["wsl"]`. Nesting the two was considered and rejected: a WSL-only target would then
+need a way to say "linux, but not plain linux", and deciding which of two overlapping names
+wins is a resolution order, which is what
+[docs/theme-format.md](theme-format.md#rejected-alternatives) declined to reintroduce when it
+rejected theme inheritance. Four disjoint names need no order at all. The cost is that a
+Unix-only target writes three names, and no target in the corpus is one.
+
+`wsl` is a platform and not an operating system because `std::env::consts::OS` is `linux`
+there, and the table above cannot be written without separating the two. It is detected by
+reading `/proc/sys/kernel/osrelease` and looking for `microsoft`, which appears in both
+`4.4.0-19041-Microsoft` (WSL 1) and `6.6.87.2-microsoft-standard-WSL2` (WSL 2). A file that
+cannot be read leaves the machine on `linux`. `$WSL_DISTRO_NAME` answers the same question and
+is not used: an environment variable is absent inside a systemd unit or a cron job, and the
+kernel release is not.
+
+**The platform is only consulted when a target the run would touch names one.**
+`std::env::consts::OS` can be a string none of the four names, `freebsd` among them, and a run
+over targets that all run everywhere never asks the question: it renders on whatever machine
+vanadis was built for. A run that reaches a target naming a platform, on a machine outside the
+vocabulary, fails and prints the OS it found. Treating such a machine as matching nothing is the
+alternative and is rejected, because it turns every target with the key off at once and says
+nothing about why. The vocabulary covers the three operating systems `dist-workspace.toml`
+builds for, and `wsl` is distinguished at run time inside the Linux build. A fifth is a machine
+somebody built from source, and it is owed the message rather than the silence.
+
+The rule is about the run and not the file. `--only` is what makes that visible:
+`vanadis apply --only nvim` on such a machine writes `nvim` even when some other target names a
+platform. Holding it against the file instead would fail a run that touches nothing the
+platform has an opinion about, and the reason for failing at all — that a machine matching
+nothing turns targets off silently — is not a thing that happened to that run.
+
+**An empty `platforms` is rejected.** A target that runs nowhere is a deleted target written
+the long way, and the comment character already says it. That is the call
+[`[cycle]`](#cycle) makes for a list of fewer than two themes.
+
+**A target that is off is still validated.** Its paths, its `themes` table and the theme names
+it holds are checked when `config.toml` loads, on every machine. Validation is about the file,
+not the machine: a broken Mac-only entry has to be reported on Linux as well, or it waits for
+somebody to open the Mac. It is also what keeps the file readable by a CI job on one runner,
+which can validate every entry even though it can only verify its own platform's outputs.
+
+**`check` says how many targets it passed over.**
+
+```
+$ vanadis check
+checked 8 targets, 3 off on linux
+```
+
+A target that is off is not a `missing` finding. The file it would write is not supposed to
+exist here, so reporting it would make every machine fail a check it cannot pass. Counting the
+passed-over targets on the clean line is what keeps `checked 8 targets` from reading as a
+whole run over a config that holds eleven. A run that passes over nothing prints the line it
+prints today.
+
+CI on a single runner therefore verifies one platform, and a matrix of runners verifies all of
+them. A `--platform` flag that checked another platform's targets was considered and rejected:
+the outputs it would compare against are not on the machine, so all of them report `missing`
+and the run says nothing. For the same reason the detection has no environment override. The
+filter is a pure function of the platform and the config, so the whole table is a unit test.
+
+A test that drives the binary instead reaches both answers by writing the fixture against the
+machine it is running on: the platform the target names is chosen as one of the four that is not
+this machine's, and the line is then asserted against this machine's own. Naming a platform
+outright does not work, and the reason is the closed vocabulary. A machine is exactly one of
+four, so `platforms = ["macos"]` is passed over on three of them and kept on the fourth, and
+`checked 1 target, 1 off on linux` is the right answer on exactly one kind of machine. Choosing
+from the host is what makes one assertion correct on all of them, and the author's own machine
+is WSL rather than the Linux the CI runner is.
+
+**`--only` naming a target that is off is an error.** `vanadis apply --only ghostty` on Linux
+is a request to write a config for a tool the machine does not have, and
+`vanadis check --only ghostty` asks after a file that is not supposed to be there. The error
+names the platform rather than claiming the target does not exist, which it does:
+
+```
+ghostty is off on linux
+```
+
+**`render --target` is not filtered.** It writes nothing, reloads nothing and records nothing,
+so rendering a Mac target from Linux is the harmless half of
+[Rendering to stdout](#rendering-to-stdout), and it is how that template gets inspected from
+whichever machine its author is sitting at. `get` answers about a theme and never names a
+target, so nothing there changes.
+
+**Turning a target off leaves its last output behind.** The state file records what this
+machine applied, so a target that was on here and is now off has an output no current selection
+claims. That is the orphan `check` is being taught to name, and it needs no rule of its own
+here beyond the observation that this is a second way to produce one.
+
+**`vanadis init` writes no `platforms` key.** It scans the machine it runs on, so every entry
+it produced would carry that machine's platform, which asserts a split the user has not stated.
+Adding the key is the user's edit, and it is one line.
+
+**The reference config writes no `platforms` key either.** All eleven targets in
+`docs/examples/config.toml` run on every machine, and `tests/fixtures/MANIFEST.tsv` ties each
+entry to the file its template was taken from. Writing a split into one of them to demonstrate
+the key would be the one invented fact in a file whose whole value is that nothing in it is.
+
+**A machine-local selection file was considered and rejected.** An untracked
+`~/.config/vanadis/local.toml` holding `targets = [...]` or `skip = [...]`, the way dotter
+splits `global.toml` from `local.toml`.
+It expresses any split, including ones the four platforms cannot. Against it: it writes
+every target name a second time, in a file `config.toml` cannot see, which is the shape
+[Listing themes in the config](#rejected-alternatives) rejects for themes and is worse here:
+the copy that can disagree is the untracked one, so the disagreement travels with nobody and
+is found on one machine at a time. It also means a fresh clone renders the wrong set until
+somebody writes the file by hand, where `platforms` makes a clone and one apply correct.
+
+**Machine tags were considered and rejected.** Targets declare `tags = ["mac-terminal"]` and the
+machine declares which tags it has. This is the local file with a vocabulary the user invents on
+top of it, so it carries that file's cost and adds one. It is the thing to reach for if a split
+appears that the four platforms cannot express, which two Linux machines running different tools
+would be. None exists in the corpus, and `CLAUDE.md` puts no dependency ahead of the work that
+needs it.
+
+**Skipping a target whose tool is absent from `PATH` was considered and rejected.**
+`requires = "ghostty"`, checked
+against `PATH`, needs no per-machine anything. It is rejected first because it is wrong for the
+corpus: Rio is a Windows executable WSL reaches through interop, and `herdr-host-colors` is a
+script herdr executes, with no command of its own to probe. It is rejected second because it
+infers intent from the state of the machine, where
+[A write that resolves elsewhere is named](#checking) states the fact and guesses nothing. A
+tool the user has not installed yet and a tool that does not belong on this machine look the
+same to `PATH` and mean opposite things.
+
 ## Output
 
 **The output path must not encode the theme's name.** Two of the eleven show why. The
@@ -335,13 +498,17 @@ format allows; neither is one vanadis enforces.
 
 ## Order
 
-Every target renders before anything is written. A failure at any target — an undefined
+Every selected target renders before anything is written. A failure at any target — an undefined
 token, a missing theme, an unreadable template — writes nothing at all. This is the same
 guarantee [docs/core-vocabulary.md](core-vocabulary.md#a-missing-core-token-is-not-a-load-error)
 makes for a theme missing a core token, held at the config level so a half-applied set of
 configs is not a state the tool can produce.
 
 Writes happen in the order targets appear. Reloads run after every write, also in order.
+
+The selection is every target this machine's [`platforms`](#platforms) keeps, minus what
+`--only` narrows it to. A target the platform passes over is not part of the set the guarantee
+is about: it is not rendered, so it cannot fail, and nothing it would have written is written.
 
 ## Checking
 
@@ -356,7 +523,8 @@ disk. It reports five things, and any of them exits non-zero:
 | unreadable | the output exists and cannot be read |
 | unrenderable | the target does not render, so an apply would fail on it |
 
-Findings go to stdout, one per finding. A clean run prints the number of targets checked.
+Findings go to stdout, one per finding. A clean run prints the number of targets checked, and
+the number [`platforms`](#platforms) passed over when that is not zero.
 
 The first is about a theme rather than a target, so it is reported once however many targets
 are on that theme, and before them: a theme short of the core is why some of the target
@@ -562,4 +730,7 @@ template-authoring guide rather than in a schema.
 and a disabled entry that still names a template invites the question of whether `check`
 should verify it. The premise is that a target is turned off by hand and stays off; a use
 that turned targets on and off per machine, or per invocation, would need something the
-comment character cannot express.
+comment character cannot express. Turning them off per machine is
+[`platforms`](#platforms), which answers the question this entry leaves open: a target the
+platform passes over is not checked. Per invocation is `--only`, which both `apply` and
+`check` already take.

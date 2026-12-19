@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use thiserror::Error;
 use toml_edit::{Document, Item, Key, Table, TableLike};
 
+use crate::platform::Platform;
 use crate::theme::{ThemeId, Variant};
 use crate::token::is_segment;
 
@@ -149,6 +150,25 @@ impl Themes {
     }
 }
 
+/// The machines a target runs on, when they are not all of them.
+///
+/// `platforms` is a membership test and not a list anything walks, so the same name written
+/// twice is not rejected: see `docs/config.md`'s `platforms` section for why that differs from
+/// [`Cycle`], which rejects a repeated theme because its lookup takes the first match.
+///
+/// Always non-empty. A `platforms` array that ends up empty is a load error, so every
+/// `Platforms` that exists names at least one machine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Platforms(BTreeSet<Platform>);
+
+impl Platforms {
+    /// Whether the target runs on `platform`.
+    #[must_use]
+    pub fn has(&self, platform: Platform) -> bool {
+        self.0.contains(&platform)
+    }
+}
+
 /// One template, where it is written, and what runs afterwards.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
@@ -158,6 +178,7 @@ pub struct Target {
     reload: Vec<String>,
     shell: Option<Shell>,
     themes: Option<Themes>,
+    platforms: Option<Platforms>,
 }
 
 impl Target {
@@ -195,6 +216,12 @@ impl Target {
     #[must_use]
     pub fn themes(&self) -> Option<&Themes> {
         self.themes.as_ref()
+    }
+
+    /// The machines this target runs on, or `None` when it runs everywhere.
+    #[must_use]
+    pub fn platforms(&self) -> Option<&Platforms> {
+        self.platforms.as_ref()
     }
 }
 
@@ -291,6 +318,20 @@ pub enum Problem {
         /// The line the key is written on.
         line: usize,
     },
+    /// A platform name outside the vocabulary.
+    #[error("line {line}: `{name}` is not a platform: macos, linux, wsl, windows")]
+    Platform {
+        /// The name, as the file writes it.
+        name: String,
+        /// The line it is written on.
+        line: usize,
+    },
+    /// A target's `platforms` with nothing left in it.
+    #[error("line {line}: targets.platforms is empty, so the target runs nowhere")]
+    Nowhere {
+        /// The line the table is written on.
+        line: usize,
+    },
 }
 
 impl Problem {
@@ -307,7 +348,9 @@ impl Problem {
             | Self::Short { line, .. }
             | Self::Theme { line, .. }
             | Self::Shell { line, .. }
-            | Self::Home { line, .. } => *line,
+            | Self::Home { line, .. }
+            | Self::Platform { line, .. }
+            | Self::Nowhere { line, .. } => *line,
         }
     }
 }
@@ -592,7 +635,7 @@ impl Parse<'_> {
         for (key, item) in table {
             let at = self.line_of(table.key(key));
             match key {
-                "name" | "template" | "output" | "reload" | "shell" => {}
+                "name" | "template" | "output" | "reload" | "platforms" | "shell" => {}
                 "themes" => {
                     if let Some(inner) = item.as_table_like() {
                         themes = Some(self.themes(inner));
@@ -611,6 +654,7 @@ impl Parse<'_> {
         let template = self.path(table, "template", line);
         let output = self.path(table, "output", line);
         let reload = self.reload(table);
+        let platforms = self.platforms(table);
         let shell = self.shell(table);
 
         Some(Target {
@@ -620,6 +664,7 @@ impl Parse<'_> {
             reload,
             shell,
             themes,
+            platforms,
         })
     }
 
@@ -682,6 +727,51 @@ impl Parse<'_> {
             });
         }
         shell
+    }
+
+    /// Reads a target's `platforms`, which is `None` when the target runs everywhere.
+    ///
+    /// A set that ends up empty with no other problem reported against the key is itself a
+    /// problem: `docs/config.md` rejects an empty `platforms`, the way `[cycle]` rejects a
+    /// list of fewer than two themes.
+    fn platforms(&mut self, table: &Table) -> Option<Platforms> {
+        let item = table.get("platforms")?;
+        let at = self.line_of(table.key("platforms"));
+        let Some(array) = item.as_array() else {
+            self.wrong_type("targets.platforms", at, item);
+            return None;
+        };
+
+        let mut platforms = BTreeSet::new();
+        let mut reported = false;
+        for value in array {
+            let Some(text) = value.as_str() else {
+                self.problems.push(Problem::Type {
+                    key: "targets.platforms".to_owned(),
+                    line: at,
+                    found: value.type_name(),
+                });
+                reported = true;
+                continue;
+            };
+            if let Some(platform) = Platform::parse(text) {
+                platforms.insert(platform);
+            } else {
+                self.problems.push(Problem::Platform {
+                    name: text.to_owned(),
+                    line: at,
+                });
+                reported = true;
+            }
+        }
+
+        if platforms.is_empty() {
+            if !reported {
+                self.problems.push(Problem::Nowhere { line: at });
+            }
+            return None;
+        }
+        Some(Platforms(platforms))
     }
 
     /// Reads a target's `themes`, which names a theme for one mode or both.
@@ -914,6 +1004,62 @@ mod tests {
     #[test]
     fn leaves_a_target_without_an_override_unpinned() {
         assert!(target(TARGET).themes().is_none());
+    }
+
+    #[test]
+    fn a_target_without_platforms_runs_everywhere() {
+        assert!(target(TARGET).platforms().is_none());
+    }
+
+    #[test]
+    fn reads_the_platforms_a_target_names() {
+        let target = target(&format!("{TARGET}platforms = [\"macos\", \"wsl\"]\n"));
+        let platforms = target.platforms().unwrap();
+        assert!(platforms.has(Platform::MacOs));
+        assert!(platforms.has(Platform::Wsl));
+        assert!(!platforms.has(Platform::Linux));
+    }
+
+    #[test]
+    fn a_platform_written_twice_is_the_platform_written_once() {
+        // `platforms` is a membership test, so a repeat changes no answer. This is where it
+        // differs from `[cycle]`, which rejects a repeated theme.
+        let target = target(&format!("{TARGET}platforms = [\"wsl\", \"wsl\"]\n"));
+        assert!(target.platforms().unwrap().has(Platform::Wsl));
+    }
+
+    #[test]
+    fn rejects_a_platform_outside_the_vocabulary() {
+        let problems = problems(&format!("{TARGET}platforms = [\"MacOS\"]\n"));
+        assert!(matches!(&problems[..], [Problem::Platform { name, .. }] if name == "MacOS"));
+    }
+
+    #[test]
+    fn rejects_an_empty_platforms() {
+        let problems = problems(&format!("{TARGET}platforms = []\n"));
+        assert!(matches!(&problems[..], [Problem::Nowhere { .. }]));
+    }
+
+    #[test]
+    fn rejects_platforms_that_is_not_an_array() {
+        let problems = problems(&format!("{TARGET}platforms = \"macos\"\n"));
+        assert!(matches!(&problems[..], [Problem::Type { key, .. }] if key == "targets.platforms"));
+    }
+
+    #[test]
+    fn rejects_a_platforms_entry_that_is_not_a_string() {
+        let problems = problems(&format!("{TARGET}platforms = [1]\n"));
+        assert!(matches!(&problems[..], [Problem::Type { key, .. }] if key == "targets.platforms"));
+    }
+
+    #[test]
+    fn a_target_that_is_off_everywhere_but_one_platform_is_still_validated() {
+        // `docs/config.md`: validation is about the file, not the machine. `Config::parse` takes
+        // no host, and this is the regression guard for that staying true.
+        let problems = problems(&format!(
+            "{TARGET}platforms = [\"macos\"]\nthemes = {{ light = \"Not An Id\" }}\n"
+        ));
+        assert!(matches!(&problems[..], [Problem::Theme { .. }]));
     }
 
     #[test]

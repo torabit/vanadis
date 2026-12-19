@@ -12,9 +12,10 @@ use std::path::PathBuf;
 
 use thiserror::Error;
 
-use crate::apply::{ApplyError, Rendered, pinned, render, select};
+use crate::apply::{ApplyError, Rendered, SelectError, pinned, render, select};
 use crate::catalog::Catalog;
 use crate::config::{Config, Target, TargetName};
+use crate::platform::Host;
 use crate::state::State;
 use crate::theme::{Theme, ThemeId};
 use crate::token::TokenPath;
@@ -117,12 +118,9 @@ pub enum Finding {
 /// `check` could not run at all.
 #[derive(Debug, Error)]
 pub enum CheckError {
-    /// `--only` named a target the config does not have.
-    #[error("config.toml has no target named `{name}`")]
-    UnknownTarget {
-        /// The name that was asked for.
-        name: TargetName,
-    },
+    /// Selecting the targets to check failed.
+    #[error(transparent)]
+    Select(#[from] SelectError),
     /// No theme was named and none has been applied, so there is nothing to check against.
     #[error("no theme has been applied yet, so name a theme")]
     Unapplied,
@@ -132,6 +130,7 @@ pub enum CheckError {
 #[derive(Debug)]
 pub struct Report {
     checked: usize,
+    off: usize,
     findings: Vec<Finding>,
 }
 
@@ -140,6 +139,16 @@ impl Report {
     #[must_use]
     pub fn checked(&self) -> usize {
         self.checked
+    }
+
+    /// How many targets this machine's platform passed over.
+    ///
+    /// Always zero when `only` named a target: a named target this machine's platform is off
+    /// on is [`SelectError::Off`] rather than a count, because `--only` asks about one target
+    /// rather than the whole set.
+    #[must_use]
+    pub fn off(&self) -> usize {
+        self.off
     }
 
     /// Everything wrong: the incomplete themes first, then the targets in config order.
@@ -189,6 +198,7 @@ pub fn check(
     catalog: &Catalog,
     theme: Option<&ThemeId>,
     state: Option<&State>,
+    host: &Host,
     only: &[TargetName],
 ) -> Result<Report, CheckError> {
     let assigned = match (theme, state) {
@@ -196,7 +206,8 @@ pub fn check(
         (None, Some(state)) => Assigned::Recorded(state),
         (None, None) => return Err(CheckError::Unapplied),
     };
-    let targets = select(config, only).map_err(|name| CheckError::UnknownTarget { name })?;
+    let selection = select(config, host, only)?;
+    let targets = selection.targets();
 
     let mut findings = Vec::new();
 
@@ -206,7 +217,7 @@ pub fn check(
     // for the loader, where an unfinished file costs the user that theme rather than the tool.
     // `vanadis check <theme>` is how a theme that is not applied yet gets the same question.
     let mut resolved: Vec<ThemeId> = Vec::new();
-    for target in &targets {
+    for target in targets {
         // The same resolution `render` does: the applied theme states the mode, and a target
         // with its own `themes` takes the one it names for that mode. Both ways this can fail
         // — a theme that is not in `themes/`, a `themes` table short of the mode — are already
@@ -230,7 +241,7 @@ pub fn check(
         }
     }
 
-    for target in &targets {
+    for target in targets {
         let name = target.name().clone();
         let rendered = match render(catalog, target, &assigned.theme(target)) {
             Ok(rendered) => rendered,
@@ -264,6 +275,7 @@ pub fn check(
 
     Ok(Report {
         checked: targets.len(),
+        off: selection.off(),
         findings,
     })
 }

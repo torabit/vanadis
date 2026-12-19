@@ -234,6 +234,7 @@ first apply of a target you just wrote.
 | `reload` | no | argv to run after writing, as an array — no shell |
 | `shell` | no | `zsh`, `fish` or `bash`: the shell whose `vanadis hook` sources this output — see [references/reload.md](references/reload.md) |
 | `themes` | no | `{ light = "...", dark = "..." }`, this target's own themes |
+| `platforms` | no | the machines this target runs on, as an array: `macos`, `linux`, `wsl`, `windows` |
 
 `name` identifies the target, not the tool. One program with three config files is three
 targets, so `herdr`, `herdr-thumbs` and `herdr-host-colors` are three names for one program.
@@ -245,6 +246,9 @@ directory. `$VAR` is **not** expanded.
 `papercolor-light.theme` and it is still called that, and btop lists whatever it finds in its
 themes directory, so the wrong name shows up in the tool's own UI. Name outputs for vanadis:
 `vanadis.theme`, `vanadis.tmTheme`.
+
+A target without `platforms` runs everywhere. One that names platforms runs only on those, and
+`wsl` is not `linux` — a target that runs on both lists both.
 
 ## Move a dotfiles repository onto one palette
 

@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use vanadis::{Config, Shell, TargetName, Variant};
+use vanadis::{Config, ConfigError, Shell, TargetName, Variant};
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).to_owned()
@@ -71,4 +71,19 @@ fn marks_the_target_a_shell_sources() {
         .find(|target| target.name() == &TargetName::parse("zsh").unwrap())
         .unwrap();
     assert_eq!(zsh.shell(), Some(Shell::Zsh));
+}
+
+#[test]
+fn names_a_platform_outside_the_vocabulary_in_the_error() {
+    let source = "[[targets]]\nname = \"ghostty\"\ntemplate = \"t.in\"\noutput = \"o\"\n\
+                  platforms = [\"MacOS\"]\n";
+    let error = Config::parse(
+        Path::new("/cfg/config.toml"),
+        source,
+        Path::new("/cfg"),
+        Some(Path::new("/home/ada")),
+    )
+    .unwrap_err();
+    assert!(matches!(error, ConfigError::Invalid { .. }));
+    assert!(error.to_string().contains("MacOS"), "{error}");
 }

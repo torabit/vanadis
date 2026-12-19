@@ -513,3 +513,26 @@ fn does_not_follow_an_output_that_is_itself_a_link() {
         stdout(&output)
     );
 }
+
+#[test]
+fn apply_writes_nothing_for_a_target_this_machine_does_not_run() {
+    let (config, state) = workspace("apply-platforms-off", "platforms");
+    let output = vanadis(&config, &state, &["apply", "paper-light"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(!config.join("out/ghostty.conf").exists());
+    assert!(config.join("out/nvim.conf").exists());
+}
+
+#[test]
+fn apply_on_a_config_of_only_foreign_targets_writes_the_state_file() {
+    let (config, state) = workspace("apply-platforms-foreign", "platforms-foreign");
+    let output = vanadis(&config, &state, &["apply", "paper-light"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+
+    // Review Focus: stdout is "applied <theme>" with no "wrote" line, and the state file
+    // holds the theme.
+    assert_eq!(stdout(&output), "applied paper-light\n");
+
+    let current = vanadis(&config, &state, &["current"]);
+    assert_eq!(stdout(&current), "paper-light\n");
+}

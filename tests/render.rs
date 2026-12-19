@@ -6,6 +6,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
 
 use vanadis::{Template, Theme};
 
@@ -15,6 +16,48 @@ fn root() -> PathBuf {
 
 fn fixtures() -> PathBuf {
     root().join("tests/fixtures")
+}
+
+/// A copy of `fixture`, and an empty state directory beside it.
+///
+/// Mirrors the harness `tests/check.rs` and `tests/apply.rs` already have, for the one test
+/// here that drives the binary instead of the library directly.
+fn workspace(test: &str, fixture: &str) -> (PathBuf, PathBuf) {
+    let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join(test);
+    let _ = fs::remove_dir_all(&base);
+
+    let config = base.join("config");
+    copy(&fixtures().join(fixture), &config);
+
+    let state = base.join("state");
+    fs::create_dir_all(&state).unwrap();
+    (config, state)
+}
+
+fn copy(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), &target).unwrap();
+        }
+    }
+}
+
+fn vanadis(config: &Path, state: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_vanadis"))
+        .args(args)
+        .env("VANADIS_CONFIG", config)
+        .env("XDG_STATE_HOME", state)
+        .output()
+        .unwrap()
+}
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8(output.stdout.clone()).unwrap()
 }
 
 /// The fixture templates, as `MANIFEST.tsv` lists them.
@@ -67,4 +110,19 @@ fn renders_every_fixture_template_byte_for_byte() {
             expected_path.display()
         );
     }
+}
+
+#[test]
+fn render_target_is_not_filtered_by_platform() {
+    // Review Focus: `render --target ghostty` on linux prints the rendered template and
+    // exits zero. `ghostty` carries platforms = ["macos"]; `render --target` writes nothing,
+    // so it is the harmless half of inspecting a target from a machine that does not run it.
+    let (config, state) = workspace("render-platforms-off", "platforms");
+    let output = vanadis(
+        &config,
+        &state,
+        &["render", "--target", "ghostty", "--theme", "paper-light"],
+    );
+    assert!(output.status.success());
+    assert_eq!(stdout(&output), "bg=#eeeeee\n");
 }

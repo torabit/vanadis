@@ -426,13 +426,14 @@ fn check(
     let theme = wanted(&config, theme, variant)?;
     let only = selected(only)?;
     let state = State::load(&environment.state_file()?)?;
+    let host = Host::detect();
 
     let report = vanadis::check(
         &config,
         &catalog,
         theme.as_ref(),
         state.as_ref(),
-        &Host::detect(),
+        &host,
         &only,
     )?;
 
@@ -446,7 +447,14 @@ fn check(
 
     let checked = report.checked();
     let plural = if checked == 1 { "" } else { "s" };
-    writeln!(out, "checked {checked} target{plural}")?;
+    let off = report.off();
+    write!(out, "checked {checked} target{plural}")?;
+    if off != 0
+        && let Some(platform) = host.platform()
+    {
+        write!(out, ", {off} off on {platform}")?;
+    }
+    writeln!(out)?;
     Ok(ExitCode::SUCCESS)
 }
 

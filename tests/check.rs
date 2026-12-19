@@ -287,3 +287,53 @@ fn reports_the_theme_a_pinned_target_is_on() {
     assert!(!output.status.success());
     assert!(stdout(&output).contains("sea-light"), "{}", stdout(&output));
 }
+
+// A target off on this machine is not a `missing` finding, and the count says so.
+// The fixture config carries one target with platforms = ["macos"]; CI runs linux.
+#[test]
+fn check_passes_over_a_target_this_machine_does_not_run() {
+    let (config, state) = tree("check-platforms-off", "platforms");
+    let applied = vanadis(&config, &state, &["apply", "paper-light"]);
+    assert!(applied.status.success(), "{}", stderr(&applied));
+
+    let output = vanadis(&config, &state, &["check", "paper-light"]);
+    assert!(output.status.success(), "{}", stdout(&output));
+    assert_eq!(stdout(&output), "checked 1 target, 1 off on linux\n");
+    assert!(!stdout(&output).contains("missing"), "{}", stdout(&output));
+}
+
+#[test]
+fn check_says_nothing_extra_when_it_passes_over_nothing() {
+    let (config, state) = tree("check-platforms-none-off", "platforms-plain");
+    let applied = vanadis(&config, &state, &["apply", "paper-light"]);
+    assert!(applied.status.success(), "{}", stderr(&applied));
+
+    let output = vanadis(&config, &state, &["check", "paper-light"]);
+    assert!(output.status.success(), "{}", stdout(&output));
+    assert_eq!(stdout(&output), "checked 2 targets\n");
+}
+
+#[test]
+fn check_on_a_config_of_only_foreign_targets_is_clean() {
+    // Review Focus: "checked 0 targets, 2 off on linux", exit 0.
+    let (config, state) = tree("check-platforms-foreign", "platforms-foreign");
+    let output = vanadis(&config, &state, &["check", "paper-light"]);
+    assert!(output.status.success(), "{}", stdout(&output));
+    assert_eq!(stdout(&output), "checked 0 targets, 2 off on linux\n");
+}
+
+#[test]
+fn check_only_naming_an_off_target_fails_and_names_the_platform() {
+    let (config, state) = tree("check-platforms-only-off", "platforms");
+    let output = vanadis(
+        &config,
+        &state,
+        &["check", "paper-light", "--only", "ghostty"],
+    );
+    assert!(!output.status.success());
+    assert!(
+        stderr(&output).contains("ghostty is off on linux"),
+        "{}",
+        stderr(&output)
+    );
+}

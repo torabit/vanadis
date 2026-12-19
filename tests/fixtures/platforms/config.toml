@@ -1,0 +1,14 @@
+# The tree tests/check.rs, tests/apply.rs and tests/render.rs drive to prove a target's
+# `platforms` key is honoured end to end. `ghostty` runs on macOS only; `nvim` runs
+# everywhere.
+
+[[targets]]
+name = "ghostty"
+template = "templates/simple.in"
+output = "out/ghostty.conf"
+platforms = ["macos"]
+
+[[targets]]
+name = "nvim"
+template = "templates/simple.in"
+output = "out/nvim.conf"

@@ -20,7 +20,10 @@ message and every rejected alternative below is decided there.
 
 - The platform vocabulary is exactly `macos`, `linux`, `wsl`, `windows`, matched case-sensitively.
 - Rustfmt and `cargo clippy --all-targets -- -D warnings` are CI gates. Run both before committing.
-- Every public item carries a doc comment; the crate denies missing docs.
+- `clippy::pedantic = "warn"` plus CI's `-D warnings` makes `# Errors` and `# Panics` sections
+  mandatory on the public functions that need them. A doc comment on every public item is this
+  crate's house convention, observed throughout `src/`, and not a lint: `missing_docs` is not
+  denied anywhere (`Cargo.toml:35` forbids `unsafe_code` and nothing else under `[lints.rust]`).
 - `config.toml has no target named `{name}`` must stay byte-identical, including the backticks.
 - MSRV is whatever `rust-version` in `Cargo.toml` says; no new dependency.
 

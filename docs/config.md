@@ -312,14 +312,20 @@ cannot be read leaves the machine on `linux`. `$WSL_DISTRO_NAME` answers the sam
 is not used: an environment variable is absent inside a systemd unit or a cron job, and the
 kernel release is not.
 
-**The platform is only consulted when a target names one.** `std::env::consts::OS` can be a
-string none of the four names, `freebsd` among them, and a config whose every target runs
-everywhere never asks the question: it renders on whatever machine vanadis was built for. A
-config that does name a platform, on a machine outside the vocabulary, fails and prints the OS
-it found. Treating such a machine as matching nothing is the alternative and is rejected,
-because it turns every target with the key off at once and says nothing about why. The four
-names are the four targets `dist-workspace.toml` builds, so a fifth is a machine somebody
-built from source, and it is owed the message rather than the silence.
+**The platform is only consulted when a target the run would touch names one.**
+`std::env::consts::OS` can be a string none of the four names, `freebsd` among them, and a run
+over targets that all run everywhere never asks the question: it renders on whatever machine
+vanadis was built for. A run that reaches a target naming a platform, on a machine outside the
+vocabulary, fails and prints the OS it found. Treating such a machine as matching nothing is the
+alternative and is rejected, because it turns every target with the key off at once and says
+nothing about why. The four names are the four targets `dist-workspace.toml` builds, so a fifth
+is a machine somebody built from source, and it is owed the message rather than the silence.
+
+The rule is about the run and not the file, which `--only` is what makes visible:
+`vanadis apply --only nvim` on such a machine writes `nvim` even when some other target names a
+platform. Holding it against the file instead would fail a run that touches nothing platform
+has an opinion about, and the reason for failing at all — that a machine matching nothing turns
+targets off silently — is not a thing that happened to that run.
 
 **An empty `platforms` is rejected.** A target that runs nowhere is a deleted target written
 the long way, and the comment character already says it. That is the call

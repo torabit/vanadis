@@ -318,14 +318,15 @@ over targets that all run everywhere never asks the question: it renders on what
 vanadis was built for. A run that reaches a target naming a platform, on a machine outside the
 vocabulary, fails and prints the OS it found. Treating such a machine as matching nothing is the
 alternative and is rejected, because it turns every target with the key off at once and says
-nothing about why. The four names are the four targets `dist-workspace.toml` builds, so a fifth
-is a machine somebody built from source, and it is owed the message rather than the silence.
+nothing about why. The vocabulary covers the three operating systems `dist-workspace.toml`
+builds for, and `wsl` is distinguished at run time inside the Linux build. A fifth is a machine
+somebody built from source, and it is owed the message rather than the silence.
 
-The rule is about the run and not the file, which `--only` is what makes visible:
+The rule is about the run and not the file. `--only` is what makes that visible:
 `vanadis apply --only nvim` on such a machine writes `nvim` even when some other target names a
-platform. Holding it against the file instead would fail a run that touches nothing platform
-has an opinion about, and the reason for failing at all — that a machine matching nothing turns
-targets off silently — is not a thing that happened to that run.
+platform. Holding it against the file instead would fail a run that touches nothing the
+platform has an opinion about, and the reason for failing at all — that a machine matching
+nothing turns targets off silently — is not a thing that happened to that run.
 
 **An empty `platforms` is rejected.** A target that runs nowhere is a deleted target written
 the long way, and the comment character already says it. That is the call

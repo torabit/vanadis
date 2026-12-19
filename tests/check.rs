@@ -185,7 +185,7 @@ fn refuses_a_check_that_names_no_theme_before_one_is_applied() {
     let (config, state) = tree("check-unapplied", "apply");
     let output = vanadis(&config, &state, &["check"]);
     assert!(!output.status.success());
-    assert!(!stderr(&output).is_empty());
+    assert_ne!(stderr(&output), "");
 }
 
 #[test]
@@ -202,7 +202,7 @@ fn refuses_an_only_that_names_no_target() {
     let (config, state) = tree("check-unknown-target", "apply");
     let output = vanadis(&config, &state, &["check", "paper-light", "--only", "nope"]);
     assert!(!output.status.success());
-    assert!(!stderr(&output).is_empty());
+    assert_ne!(stderr(&output), "");
 }
 
 /// Removes `token` from the theme `id` in `config`, leaving the theme otherwise as written.

@@ -875,7 +875,7 @@ mod tests {
 
     #[test]
     fn leaves_reload_empty_when_a_target_has_none() {
-        assert!(target(TARGET).reload().is_empty());
+        assert_eq!(target(TARGET).reload(), [] as [String; 0]);
     }
 
     #[test]

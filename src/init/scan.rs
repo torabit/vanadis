@@ -528,7 +528,7 @@ mod tests {
 
     #[test]
     fn passes_over_an_escape_sequence_that_sets_no_colour() {
-        assert!(why("\\033[0m\\033[1m").is_empty());
+        assert_eq!(why("\\033[0m\\033[1m"), [] as [&str; 0]);
     }
 
     #[test]
@@ -548,12 +548,12 @@ mod tests {
 
     #[test]
     fn passes_over_a_slot_number_above_the_palette() {
-        assert!(why("color256").is_empty());
+        assert_eq!(why("color256"), [] as [&str; 0]);
     }
 
     #[test]
     fn passes_over_the_word_colors() {
-        assert!(why("colors.paper").is_empty());
+        assert_eq!(why("colors.paper"), [] as [&str; 0]);
     }
 
     #[test]
@@ -571,32 +571,35 @@ mod tests {
 
     #[test]
     fn passes_over_a_quoted_style_that_names_no_colour() {
-        assert!(why("- \"reverse\"").is_empty());
+        assert_eq!(why("- \"reverse\""), [] as [&str; 0]);
     }
 
     #[test]
     fn passes_over_a_quoted_name_the_target_defined_itself() {
-        assert!(why("style = \"visual\"").is_empty());
+        assert_eq!(why("style = \"visual\""), [] as [&str; 0]);
     }
 
     #[test]
     fn passes_over_a_colour_name_used_as_a_key() {
-        assert!(why("black = \"#eeeeee\"").is_empty());
+        assert_eq!(why("black = \"#eeeeee\""), [] as [&str; 0]);
     }
 
     #[test]
     fn passes_over_a_colour_name_in_a_comment() {
-        assert!(why("removedSignColor = \"#af0000\"  # red").is_empty());
+        assert_eq!(
+            why("removedSignColor = \"#af0000\"  # red"),
+            [] as [&str; 0]
+        );
     }
 
     #[test]
     fn passes_over_a_shebang() {
-        assert!(why("#!/usr/bin/env python3").is_empty());
+        assert_eq!(why("#!/usr/bin/env python3"), [] as [&str; 0]);
     }
 
     #[test]
     fn passes_over_a_word_that_starts_with_hex_digits() {
-        assert!(why("#deadbeefery").is_empty());
+        assert_eq!(why("#deadbeefery"), [] as [&str; 0]);
     }
 
     #[test]

@@ -220,7 +220,7 @@ mod tests {
 
     #[test]
     fn finds_nothing_for_a_query_no_scheme_holds() {
-        assert!(cache().search("solarized").is_empty());
+        assert_eq!(cache().search("solarized"), [] as [&Scheme; 0]);
     }
 
     #[test]

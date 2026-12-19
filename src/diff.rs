@@ -35,7 +35,7 @@ mod tests {
 
     #[test]
     fn says_nothing_about_two_identical_texts() {
-        assert!(diff("bg=#eeeeee\n", "bg=#eeeeee\n").is_empty());
+        assert_eq!(diff("bg=#eeeeee\n", "bg=#eeeeee\n"), "");
     }
 
     #[test]

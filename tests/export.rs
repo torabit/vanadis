@@ -225,7 +225,7 @@ fn reports_a_theme_that_is_not_there() {
         ],
     );
     assert!(!output.status.success());
-    assert!(stdout(&output).is_empty());
+    assert_eq!(stdout(&output), "");
 }
 
 #[test]
@@ -364,7 +364,7 @@ fn reports_a_target_the_config_does_not_have() {
         &["render", "--target", "nonesuch", "--theme", "nord"],
     );
     assert!(!output.status.success());
-    assert!(stdout(&output).is_empty());
+    assert_eq!(stdout(&output), "");
     assert!(stderr(&output).contains("nonesuch"), "{}", stderr(&output));
 }
 
@@ -375,7 +375,7 @@ fn refuses_a_target_with_no_theme_and_nothing_applied() {
     let (config, state) = workspace("target-no-theme");
     let output = vanadis(&config, &state, &["render", "--target", "one"]);
     assert!(!output.status.success());
-    assert!(stdout(&output).is_empty());
+    assert_eq!(stdout(&output), "");
     assert!(
         stderr(&output).contains("no theme has been applied"),
         "{}",
@@ -399,7 +399,7 @@ fn refuses_a_background_alongside_a_template() {
         ],
     );
     assert!(!output.status.success());
-    assert!(stdout(&output).is_empty());
+    assert_eq!(stdout(&output), "");
 }
 
 #[test]
@@ -418,5 +418,5 @@ fn refuses_a_template_and_a_target_at_once() {
         ],
     );
     assert!(!output.status.success());
-    assert!(stdout(&output).is_empty());
+    assert_eq!(stdout(&output), "");
 }

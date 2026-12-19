@@ -137,7 +137,7 @@ fn reports_that_no_theme_has_been_applied_yet() {
     let output = vanadis(&config(), &state, &["current"]);
     assert!(!output.status.success());
     assert!(stdout(&output).is_empty(), "{}", stdout(&output));
-    assert!(!stderr(&output).is_empty());
+    assert_ne!(stderr(&output), "");
 }
 
 #[test]
@@ -197,7 +197,7 @@ fn reports_that_no_theme_has_been_applied_when_reading_a_token() {
     let output = vanadis(&config(), &state, &["get", "role.fg"]);
     assert!(!output.status.success());
     assert!(stdout(&output).is_empty(), "{}", stdout(&output));
-    assert!(!stderr(&output).is_empty());
+    assert_ne!(stderr(&output), "");
 }
 
 #[test]

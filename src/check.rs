@@ -142,6 +142,10 @@ impl Report {
     }
 
     /// How many targets this machine's platform passed over.
+    ///
+    /// Always zero when `only` named a target: a named target this machine's platform is off
+    /// on is [`SelectError::Off`] rather than a count, because `--only` asks about one target
+    /// rather than the whole set.
     #[must_use]
     pub fn off(&self) -> usize {
         self.off

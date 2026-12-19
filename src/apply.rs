@@ -12,6 +12,7 @@ use thiserror::Error;
 
 use crate::catalog::Catalog;
 use crate::config::{Config, Target, TargetName};
+use crate::platform::{Host, Platform};
 use crate::state::{State, StateError};
 use crate::template::{Template, TemplateError};
 use crate::theme::{ThemeId, Variant};
@@ -93,12 +94,9 @@ pub enum ApplyError {
         /// The mode that was being applied.
         variant: Variant,
     },
-    /// `--only` named a target the config does not have.
-    #[error("config.toml has no target named `{name}`")]
-    UnknownTarget {
-        /// The name that was asked for.
-        name: TargetName,
-    },
+    /// Selecting the targets to apply failed.
+    #[error(transparent)]
+    Select(#[from] SelectError),
     /// `--only` was used to write before any theme was applied to every target.
     #[error("--only needs a theme applied to every target first: run `vanadis apply <theme>` once")]
     NoWholeApply,
@@ -239,10 +237,11 @@ pub fn apply(
     config: &Config,
     catalog: &Catalog,
     theme: &ThemeId,
+    host: &Host,
     only: &[TargetName],
     state: &Path,
 ) -> Result<Applied, ApplyError> {
-    plan(config, catalog, theme, only, state)?.commit()
+    plan(config, catalog, theme, host, only, state)?.commit()
 }
 
 /// Renders what applying `theme` would write, without writing any of it.
@@ -258,11 +257,13 @@ pub fn plan(
     config: &Config,
     catalog: &Catalog,
     theme: &ThemeId,
+    host: &Host,
     only: &[TargetName],
     state: &Path,
 ) -> Result<Plan, ApplyError> {
-    let targets = select(config, only).map_err(|name| ApplyError::UnknownTarget { name })?;
-    let renders = targets
+    let selection = select(config, host, only)?;
+    let renders = selection
+        .targets()
         .iter()
         .map(|target| render(catalog, target, theme))
         .collect::<Result<Vec<_>, _>>()?;
@@ -304,31 +305,122 @@ pub fn render(catalog: &Catalog, target: &Target, theme: &ThemeId) -> Result<Ren
     })
 }
 
-/// The targets to write: every one, or the ones `only` names.
+/// The targets a `select` call keeps, and how many it passed over.
 ///
-/// Returns the first name the config does not have, which each caller reports as its own
-/// error.
+/// `off()` is the count of targets this machine's [`Platform`] passed over. With `only` given
+/// it is always zero: a named target that is off is [`SelectError::Off`] rather than a count,
+/// because `--only` is a request about one target rather than a question about the whole set.
+#[derive(Debug)]
+pub struct Selection<'a> {
+    targets: Vec<&'a Target>,
+    off: usize,
+}
+
+impl<'a> Selection<'a> {
+    /// The targets to act on, in the order `config.toml` writes them.
+    #[must_use]
+    pub fn targets(&self) -> &[&'a Target] {
+        &self.targets
+    }
+
+    /// How many targets this machine's platform passed over.
+    #[must_use]
+    pub fn off(&self) -> usize {
+        self.off
+    }
+}
+
+/// `select` could not settle which targets this run touches.
+#[derive(Debug, Error)]
+pub enum SelectError {
+    /// `--only` named a target the config does not have.
+    #[error("config.toml has no target named `{name}`")]
+    UnknownTarget {
+        /// The name that was asked for.
+        name: TargetName,
+    },
+    /// `--only` named a target this machine's platform passes over.
+    #[error("{name} is off on {platform}")]
+    Off {
+        /// The target that was named.
+        name: TargetName,
+        /// The platform it is off on.
+        platform: Platform,
+    },
+    /// A target names a platform, and this machine's OS is outside the vocabulary.
+    #[error("{os} is not a platform vanadis knows, and config.toml names one")]
+    UnknownHost {
+        /// The OS `host` was read from.
+        os: String,
+    },
+}
+
+/// Whether `target` runs on `host`, or the platform it is off on.
+///
+/// A target with no `platforms` always runs, so `host` is never consulted for it. One that
+/// names platforms needs `host`'s own, which is where a machine outside the vocabulary becomes
+/// [`SelectError::UnknownHost`] rather than a quiet non-match.
+fn fits(target: &Target, host: &Host) -> Result<Option<Platform>, SelectError> {
+    let Some(platforms) = target.platforms() else {
+        return Ok(None);
+    };
+    let platform = host.platform().ok_or_else(|| SelectError::UnknownHost {
+        os: host.os().to_owned(),
+    })?;
+    Ok((!platforms.has(platform)).then_some(platform))
+}
+
+/// The targets this run touches: every one this machine's platform keeps, or the ones `only`
+/// names.
+///
+/// With `only` empty, every target is walked once: one with no `platforms` is always kept, and
+/// one that names platforms is kept or counted off depending on `host`. With `only` non-empty,
+/// each name is looked up first, so an undefined name is [`SelectError::UnknownTarget`] before
+/// the platform is ever asked about, and a defined name this machine's platform passes over is
+/// [`SelectError::Off`].
+///
+/// # Errors
+///
+/// Returns the name `only` gave that the config does not have, the target `only` named that
+/// this machine's platform is off on, or the OS this machine reports when a target needs its
+/// platform and it is outside the vocabulary.
 pub(crate) fn select<'a>(
     config: &'a Config,
+    host: &Host,
     only: &[TargetName],
-) -> Result<Vec<&'a Target>, TargetName> {
+) -> Result<Selection<'a>, SelectError> {
     if only.is_empty() {
-        return Ok(config.targets().iter().collect());
+        let mut targets = Vec::new();
+        let mut off = 0;
+        for target in config.targets() {
+            if fits(target, host)?.is_none() {
+                targets.push(target);
+            } else {
+                off += 1;
+            }
+        }
+        return Ok(Selection { targets, off });
     }
 
     let mut seen = BTreeSet::new();
-    let mut selected = Vec::new();
+    let mut targets = Vec::new();
     for name in only {
         let target = config
             .targets()
             .iter()
             .find(|target| target.name() == name)
-            .ok_or_else(|| name.clone())?;
+            .ok_or_else(|| SelectError::UnknownTarget { name: name.clone() })?;
+        if let Some(platform) = fits(target, host)? {
+            return Err(SelectError::Off {
+                name: name.clone(),
+                platform,
+            });
+        }
         if seen.insert(name.clone()) {
-            selected.push(target);
+            targets.push(target);
         }
     }
-    Ok(selected)
+    Ok(Selection { targets, off: 0 })
 }
 
 /// The theme `target` takes: its own for this mode, or the one being applied.
@@ -507,6 +599,94 @@ fn reload(renders: &[Rendered]) -> (Vec<TargetName>, Vec<ReloadError>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Parses `source` as a config, the same four arguments `src/config.rs`'s own test helper
+    /// passes.
+    fn config(source: &str) -> Config {
+        Config::parse(
+            Path::new("/cfg/config.toml"),
+            source,
+            Path::new("/cfg"),
+            Some(Path::new("/home/ada")),
+        )
+        .unwrap()
+    }
+
+    /// A target name, for `only`.
+    fn name(text: &str) -> TargetName {
+        TargetName::parse(text).unwrap()
+    }
+
+    const PLAIN: &str =
+        "[[targets]]\nname = \"nvim\"\ntemplate = \"nvim.in\"\noutput = \"nvim.out\"\n";
+
+    const GHOSTTY_AND_NVIM: &str = "[[targets]]\nname = \"ghostty\"\ntemplate = \"ghostty.in\"\noutput = \"ghostty.out\"\nplatforms = [\"macos\"]\n\n[[targets]]\nname = \"nvim\"\ntemplate = \"nvim.in\"\noutput = \"nvim.out\"\n";
+
+    const RIO_AND_BTOP: &str = "[[targets]]\nname = \"rio\"\ntemplate = \"rio.in\"\noutput = \"rio.out\"\nplatforms = [\"wsl\"]\n\n[[targets]]\nname = \"btop\"\ntemplate = \"btop.in\"\noutput = \"btop.out\"\nplatforms = [\"linux\"]\n";
+
+    #[test]
+    fn a_target_without_platforms_is_selected_everywhere() {
+        let config = config(PLAIN);
+        for os in ["macos", "linux", "windows"] {
+            let selection = select(&config, &Host::reading(os, None), &[]).unwrap();
+            assert_eq!(selection.targets().len(), 1);
+            assert_eq!(selection.off(), 0);
+        }
+    }
+
+    #[test]
+    fn a_target_is_selected_on_a_platform_it_names_and_passed_over_elsewhere() {
+        let config = config(GHOSTTY_AND_NVIM);
+
+        let mac = select(&config, &Host::reading("macos", None), &[]).unwrap();
+        assert_eq!(mac.targets().len(), 2);
+        assert_eq!(mac.off(), 0);
+
+        let linux = select(&config, &Host::reading("linux", None), &[]).unwrap();
+        assert_eq!(linux.targets().len(), 1);
+        assert_eq!(linux.targets()[0].name().as_str(), "nvim");
+        assert_eq!(linux.off(), 1);
+    }
+
+    #[test]
+    fn wsl_is_not_linux_in_either_direction() {
+        let config = config(RIO_AND_BTOP);
+        let wsl = Host::reading("linux", Some("6.6-microsoft-standard-WSL2"));
+        let selection = select(&config, &wsl, &[]).unwrap();
+        assert_eq!(selection.targets().len(), 1);
+        assert_eq!(selection.targets()[0].name().as_str(), "rio");
+    }
+
+    #[test]
+    fn only_naming_a_target_that_is_off_names_the_platform() {
+        let config = config(GHOSTTY_AND_NVIM);
+        let error = select(&config, &Host::reading("linux", None), &[name("ghostty")]).unwrap_err();
+        assert_eq!(error.to_string(), "ghostty is off on linux");
+    }
+
+    #[test]
+    fn only_naming_a_target_the_config_does_not_define_is_still_unknown() {
+        // Review Focus: the off message must never stand in for this one, on a machine where
+        // some other target is off.
+        let config = config(GHOSTTY_AND_NVIM);
+        let error = select(&config, &Host::reading("linux", None), &[name("nope")]).unwrap_err();
+        assert_eq!(error.to_string(), "config.toml has no target named `nope`");
+    }
+
+    #[test]
+    fn an_unknown_host_is_only_an_error_when_a_target_names_a_platform() {
+        let plain = config(PLAIN);
+        let config = config(GHOSTTY_AND_NVIM);
+        let freebsd = Host::reading("freebsd", None);
+        // No target names a platform: the question is never asked.
+        assert_eq!(select(&plain, &freebsd, &[]).unwrap().targets().len(), 1);
+        // One does: the machine is named rather than quietly matching nothing.
+        let error = select(&config, &freebsd, &[]).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "freebsd is not a platform vanadis knows, and config.toml names one"
+        );
+    }
 
     /// An empty directory to build paths in, named after the test.
     ///

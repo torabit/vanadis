@@ -11,8 +11,8 @@ use anyhow::Context as _;
 use clap::{ArgGroup, Parser, Subcommand, ValueEnum};
 use vanadis::init::{Answer, Binding, Colour, Draft};
 use vanadis::{
-    Cache, Catalog, Config, Disk, Environment, Paint, Plan, State, System, TargetName, Template,
-    Theme, ThemeId, TokenPath, Tokens, Variant,
+    Cache, Catalog, Config, Disk, Environment, Host, Paint, Plan, State, System, TargetName,
+    Template, Theme, ThemeId, TokenPath, Tokens, Variant,
 };
 
 #[derive(Parser)]
@@ -321,7 +321,14 @@ fn commit(
     dry_run: bool,
     diff: bool,
 ) -> anyhow::Result<ExitCode> {
-    let plan = vanadis::plan(config, catalog, theme, only, &environment.state_file()?)?;
+    let plan = vanadis::plan(
+        config,
+        catalog,
+        theme,
+        &Host::detect(),
+        only,
+        &environment.state_file()?,
+    )?;
     if dry_run {
         return preview(&plan, diff);
     }
@@ -420,7 +427,14 @@ fn check(
     let only = selected(only)?;
     let state = State::load(&environment.state_file()?)?;
 
-    let report = vanadis::check(&config, &catalog, theme.as_ref(), state.as_ref(), &only)?;
+    let report = vanadis::check(
+        &config,
+        &catalog,
+        theme.as_ref(),
+        state.as_ref(),
+        &Host::detect(),
+        &only,
+    )?;
 
     let mut out = std::io::stdout().lock();
     for finding in report.findings() {

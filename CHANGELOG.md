@@ -7,6 +7,16 @@ All notable changes to this project are documented here. The format is
 Entries below 0.4.0 were written by hand. Everything after is written by release-plz from the
 Conventional Commits in the history.
 
+## [0.5.0](https://github.com/torabit/vanadis/compare/v0.4.0...v0.5.0) - 2026-12-19
+
+### Added
+
+- let one config serve machines that run different tools ([#83](https://github.com/torabit/vanadis/pull/83))
+
+### Other
+
+- satisfy clippy 1.100's assert_is_empty ([#84](https://github.com/torabit/vanadis/pull/84))
+
 ## [0.4.0](https://github.com/torabit/vanadis/compare/v0.3.5...v0.4.0) - 2026-09-08
 
 ### Added

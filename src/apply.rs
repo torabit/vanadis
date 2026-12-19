@@ -311,21 +311,19 @@ pub fn render(catalog: &Catalog, target: &Target, theme: &ThemeId) -> Result<Ren
 /// it is always zero: a named target that is off is [`SelectError::Off`] rather than a count,
 /// because `--only` is a request about one target rather than a question about the whole set.
 #[derive(Debug)]
-pub struct Selection<'a> {
+pub(crate) struct Selection<'a> {
     targets: Vec<&'a Target>,
     off: usize,
 }
 
 impl<'a> Selection<'a> {
     /// The targets to act on, in the order `config.toml` writes them.
-    #[must_use]
-    pub fn targets(&self) -> &[&'a Target] {
+    pub(crate) fn targets(&self) -> &[&'a Target] {
         &self.targets
     }
 
     /// How many targets this machine's platform passed over.
-    #[must_use]
-    pub fn off(&self) -> usize {
+    pub(crate) fn off(&self) -> usize {
         self.off
     }
 }
@@ -355,12 +353,12 @@ pub enum SelectError {
     },
 }
 
-/// Whether `target` runs on `host`, or the platform it is off on.
+/// The platform `target` is off on, or `None` when it runs on `host`.
 ///
 /// A target with no `platforms` always runs, so `host` is never consulted for it. One that
 /// names platforms needs `host`'s own, which is where a machine outside the vocabulary becomes
 /// [`SelectError::UnknownHost`] rather than a quiet non-match.
-fn fits(target: &Target, host: &Host) -> Result<Option<Platform>, SelectError> {
+fn off_on(target: &Target, host: &Host) -> Result<Option<Platform>, SelectError> {
     let Some(platforms) = target.platforms() else {
         return Ok(None);
     };
@@ -393,7 +391,7 @@ pub(crate) fn select<'a>(
         let mut targets = Vec::new();
         let mut off = 0;
         for target in config.targets() {
-            if fits(target, host)?.is_none() {
+            if off_on(target, host)?.is_none() {
                 targets.push(target);
             } else {
                 off += 1;
@@ -410,7 +408,7 @@ pub(crate) fn select<'a>(
             .iter()
             .find(|target| target.name() == name)
             .ok_or_else(|| SelectError::UnknownTarget { name: name.clone() })?;
-        if let Some(platform) = fits(target, host)? {
+        if let Some(platform) = off_on(target, host)? {
             return Err(SelectError::Off {
                 name: name.clone(),
                 platform,
@@ -617,12 +615,38 @@ mod tests {
         TargetName::parse(text).unwrap()
     }
 
+    /// One `[[targets]]` entry, pinned to `platform` when it names one.
+    ///
+    /// `src/config.rs`'s test module composes its fixtures from a short reusable `TARGET`
+    /// constant; this does the same thing for a fixture that needs more than one target.
+    fn entry(name: &str, platform: Option<&str>) -> String {
+        let base = format!(
+            "[[targets]]\nname = \"{name}\"\ntemplate = \"{name}.in\"\noutput = \"{name}.out\"\n"
+        );
+        match platform {
+            Some(platform) => base + &format!("platforms = [\"{platform}\"]\n"),
+            None => base,
+        }
+    }
+
     const PLAIN: &str =
         "[[targets]]\nname = \"nvim\"\ntemplate = \"nvim.in\"\noutput = \"nvim.out\"\n";
 
-    const GHOSTTY_AND_NVIM: &str = "[[targets]]\nname = \"ghostty\"\ntemplate = \"ghostty.in\"\noutput = \"ghostty.out\"\nplatforms = [\"macos\"]\n\n[[targets]]\nname = \"nvim\"\ntemplate = \"nvim.in\"\noutput = \"nvim.out\"\n";
+    /// `ghostty`, macOS-only, then `nvim`, which runs everywhere.
+    fn ghostty_and_nvim() -> String {
+        entry("ghostty", Some("macos")) + &entry("nvim", None)
+    }
 
-    const RIO_AND_BTOP: &str = "[[targets]]\nname = \"rio\"\ntemplate = \"rio.in\"\noutput = \"rio.out\"\nplatforms = [\"wsl\"]\n\n[[targets]]\nname = \"btop\"\ntemplate = \"btop.in\"\noutput = \"btop.out\"\nplatforms = [\"linux\"]\n";
+    /// `nvim`, which runs everywhere, then `ghostty`, macOS-only: the platform-naming target is
+    /// not first, unlike every other fixture here.
+    fn nvim_and_ghostty() -> String {
+        entry("nvim", None) + &entry("ghostty", Some("macos"))
+    }
+
+    /// `rio`, WSL-only, then `btop`, Linux-only.
+    fn rio_and_btop() -> String {
+        entry("rio", Some("wsl")) + &entry("btop", Some("linux"))
+    }
 
     #[test]
     fn a_target_without_platforms_is_selected_everywhere() {
@@ -636,7 +660,7 @@ mod tests {
 
     #[test]
     fn a_target_is_selected_on_a_platform_it_names_and_passed_over_elsewhere() {
-        let config = config(GHOSTTY_AND_NVIM);
+        let config = config(&ghostty_and_nvim());
 
         let mac = select(&config, &Host::reading("macos", None), &[]).unwrap();
         assert_eq!(mac.targets().len(), 2);
@@ -650,7 +674,7 @@ mod tests {
 
     #[test]
     fn wsl_is_not_linux_in_either_direction() {
-        let config = config(RIO_AND_BTOP);
+        let config = config(&rio_and_btop());
         let wsl = Host::reading("linux", Some("6.6-microsoft-standard-WSL2"));
         let selection = select(&config, &wsl, &[]).unwrap();
         assert_eq!(selection.targets().len(), 1);
@@ -659,7 +683,13 @@ mod tests {
 
     #[test]
     fn only_naming_a_target_that_is_off_names_the_platform() {
-        let config = config(GHOSTTY_AND_NVIM);
+        let config = config(&ghostty_and_nvim());
+
+        // A name `only` gives that runs here costs nothing off, unlike a whole run that passes
+        // some target over.
+        let mac = select(&config, &Host::reading("macos", None), &[name("ghostty")]).unwrap();
+        assert_eq!(mac.off(), 0);
+
         let error = select(&config, &Host::reading("linux", None), &[name("ghostty")]).unwrap_err();
         assert_eq!(error.to_string(), "ghostty is off on linux");
     }
@@ -668,7 +698,7 @@ mod tests {
     fn only_naming_a_target_the_config_does_not_define_is_still_unknown() {
         // Review Focus: the off message must never stand in for this one, on a machine where
         // some other target is off.
-        let config = config(GHOSTTY_AND_NVIM);
+        let config = config(&ghostty_and_nvim());
         let error = select(&config, &Host::reading("linux", None), &[name("nope")]).unwrap_err();
         assert_eq!(error.to_string(), "config.toml has no target named `nope`");
     }
@@ -676,12 +706,22 @@ mod tests {
     #[test]
     fn an_unknown_host_is_only_an_error_when_a_target_names_a_platform() {
         let plain = config(PLAIN);
-        let config = config(GHOSTTY_AND_NVIM);
+        let config = config(&ghostty_and_nvim());
         let freebsd = Host::reading("freebsd", None);
         // No target names a platform: the question is never asked.
         assert_eq!(select(&plain, &freebsd, &[]).unwrap().targets().len(), 1);
         // One does: the machine is named rather than quietly matching nothing.
         let error = select(&config, &freebsd, &[]).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "freebsd is not a platform vanadis knows, and config.toml names one"
+        );
+    }
+
+    #[test]
+    fn an_unknown_host_is_an_error_even_when_the_platform_naming_target_is_not_first() {
+        let config = config(&nvim_and_ghostty());
+        let error = select(&config, &Host::reading("freebsd", None), &[]).unwrap_err();
         assert_eq!(
             error.to_string(),
             "freebsd is not a platform vanadis knows, and config.toml names one"

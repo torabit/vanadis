@@ -232,8 +232,11 @@ Messages, in the document's voice:
 
 - [ ] **Step 4: Add the end-to-end message test** to `tests/config.rs`
 
-One test, matching how that file already asserts on an invalid config: a config whose target
-carries `platforms = ["MacOS"]` fails and names the platform on stderr.
+One test, matching how that file already asserts on an invalid config. `tests/config.rs` is a
+library-level test (`use vanadis::{Config, ConfigError, ...}`) with no CLI process harness, so
+the assertion is on `ConfigError`'s rendered `Display` text, which is exactly what `main.rs`
+prints to stderr: a config whose target carries `platforms = ["MacOS"]` fails and the message
+names the platform.
 
 - [ ] **Step 5: Run tests and clippy**
 

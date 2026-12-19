@@ -7,8 +7,10 @@ Mac, a native Linux box and WSL.
 
 **Architecture:** A new `src/platform.rs` holds the closed vocabulary and the detection.
 `src/apply.rs::select` is the single place `apply` and `check` agree on which targets a run
-touches, so the filter goes there and nothing else changes shape. The platform is resolved
-lazily: a config whose every target runs everywhere never asks what the machine is.
+touches, so the filter goes there and nothing else changes shape. Consulting the platform is
+lazy: a config whose every target runs everywhere never calls `host.platform()`. Detecting the
+host is not lazy — `main.rs` calls `Host::detect()` unconditionally, and `detect` always reads
+`/proc/sys/kernel/osrelease`.
 
 **Tech Stack:** Rust, `toml_edit` for parsing, `thiserror` for errors, `assert_cmd` for the
 integration tests.
@@ -52,7 +54,9 @@ message and every rejected alternative below is decided there.
 **Interfaces:**
 - Produces: `Platform` (`MacOs`, `Linux`, `Wsl`, `Windows`), `Platform::parse(&str) -> Option<Platform>`,
   `Platform::as_str(&self) -> &'static str`, `Host`, `Host::detect() -> Host`,
-  `Host::reading(os: &str, osrelease: Option<&str>) -> Host`,
+  `Host::of(os: &str, osrelease: Option<&str>) -> Host` (named `Host::reading` in an earlier
+  draft of this plan; renamed because `reading` names the I/O `Host::detect` does, not this
+  constructor, which only receives values already read),
   `Host::platform(&self) -> Option<Platform>`, `Host::os(&self) -> &str`.
   `Platform` derives `Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash` so it can sit in
   a `BTreeSet`, and `Display` through `as_str`.
@@ -365,7 +369,8 @@ Messages:
 Each already calls `select`; they gain the parameter and map `SelectError` through `#[from]`.
 `check` carries `selection.off()` into `Report`. Delete `ApplyError::UnknownTarget` and
 `CheckError::UnknownTarget`, whose message now lives in `SelectError`. Update `src/lib.rs` to
-export `Selection` and `SelectError`.
+export `SelectError`. `Selection` stays `pub(crate)`: `select` itself is `pub(crate)`, so a
+public `Selection` would be a type no caller outside the crate could obtain.
 
 - [ ] **Step 5: Run the whole suite and clippy**
 

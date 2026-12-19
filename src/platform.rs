@@ -69,7 +69,7 @@ impl Host {
     /// Detects the machine vanadis is actually running on.
     #[must_use]
     pub fn detect() -> Self {
-        Self::reading(
+        Self::of(
             std::env::consts::OS,
             std::fs::read_to_string("/proc/sys/kernel/osrelease")
                 .ok()
@@ -83,7 +83,7 @@ impl Host {
     /// This is the whole detection rule, kept separate from [`Host::detect`] so a test can
     /// supply both inputs directly instead of mocking the environment and the filesystem.
     #[must_use]
-    pub fn reading(os: &str, osrelease: Option<&str>) -> Self {
+    pub fn of(os: &str, osrelease: Option<&str>) -> Self {
         let platform = Platform::parse(os).map(|platform| {
             let is_wsl = platform == Platform::Linux
                 && osrelease
@@ -131,7 +131,7 @@ mod tests {
     fn a_microsoft_kernel_release_is_wsl() {
         // WSL 2, then WSL 1: `docs/config.md` names both.
         for release in ["6.6.87.2-microsoft-standard-WSL2", "4.4.0-19041-Microsoft"] {
-            let host = Host::reading("linux", Some(release));
+            let host = Host::of("linux", Some(release));
             assert_eq!(host.platform(), Some(Platform::Wsl));
         }
     }
@@ -140,26 +140,20 @@ mod tests {
     fn anything_else_is_the_os_itself() {
         // A plain release, an unreadable one, and the two platforms that never read it at all.
         assert_eq!(
-            Host::reading("linux", Some("6.12.0-generic")).platform(),
+            Host::of("linux", Some("6.12.0-generic")).platform(),
             Some(Platform::Linux)
         );
+        assert_eq!(Host::of("linux", None).platform(), Some(Platform::Linux));
+        assert_eq!(Host::of("macos", None).platform(), Some(Platform::MacOs));
         assert_eq!(
-            Host::reading("linux", None).platform(),
-            Some(Platform::Linux)
-        );
-        assert_eq!(
-            Host::reading("macos", None).platform(),
-            Some(Platform::MacOs)
-        );
-        assert_eq!(
-            Host::reading("windows", None).platform(),
+            Host::of("windows", None).platform(),
             Some(Platform::Windows)
         );
     }
 
     #[test]
     fn an_os_outside_the_vocabulary_has_no_platform_and_keeps_its_name() {
-        let host = Host::reading("freebsd", None);
+        let host = Host::of("freebsd", None);
         assert_eq!(host.platform(), None);
         assert_eq!(host.os(), "freebsd");
     }

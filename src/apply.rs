@@ -652,7 +652,7 @@ mod tests {
     fn a_target_without_platforms_is_selected_everywhere() {
         let config = config(PLAIN);
         for os in ["macos", "linux", "windows"] {
-            let selection = select(&config, &Host::reading(os, None), &[]).unwrap();
+            let selection = select(&config, &Host::of(os, None), &[]).unwrap();
             assert_eq!(selection.targets().len(), 1);
             assert_eq!(selection.off(), 0);
         }
@@ -662,11 +662,11 @@ mod tests {
     fn a_target_is_selected_on_a_platform_it_names_and_passed_over_elsewhere() {
         let config = config(&ghostty_and_nvim());
 
-        let mac = select(&config, &Host::reading("macos", None), &[]).unwrap();
+        let mac = select(&config, &Host::of("macos", None), &[]).unwrap();
         assert_eq!(mac.targets().len(), 2);
         assert_eq!(mac.off(), 0);
 
-        let linux = select(&config, &Host::reading("linux", None), &[]).unwrap();
+        let linux = select(&config, &Host::of("linux", None), &[]).unwrap();
         assert_eq!(linux.targets().len(), 1);
         assert_eq!(linux.targets()[0].name().as_str(), "nvim");
         assert_eq!(linux.off(), 1);
@@ -675,10 +675,16 @@ mod tests {
     #[test]
     fn wsl_is_not_linux_in_either_direction() {
         let config = config(&rio_and_btop());
-        let wsl = Host::reading("linux", Some("6.6-microsoft-standard-WSL2"));
+
+        let wsl = Host::of("linux", Some("6.6-microsoft-standard-WSL2"));
         let selection = select(&config, &wsl, &[]).unwrap();
         assert_eq!(selection.targets().len(), 1);
         assert_eq!(selection.targets()[0].name().as_str(), "rio");
+
+        let linux = Host::of("linux", None);
+        let selection = select(&config, &linux, &[]).unwrap();
+        assert_eq!(selection.targets().len(), 1);
+        assert_eq!(selection.targets()[0].name().as_str(), "btop");
     }
 
     #[test]
@@ -687,10 +693,10 @@ mod tests {
 
         // A name `only` gives that runs here costs nothing off, unlike a whole run that passes
         // some target over.
-        let mac = select(&config, &Host::reading("macos", None), &[name("ghostty")]).unwrap();
+        let mac = select(&config, &Host::of("macos", None), &[name("ghostty")]).unwrap();
         assert_eq!(mac.off(), 0);
 
-        let error = select(&config, &Host::reading("linux", None), &[name("ghostty")]).unwrap_err();
+        let error = select(&config, &Host::of("linux", None), &[name("ghostty")]).unwrap_err();
         assert_eq!(error.to_string(), "ghostty is off on linux");
     }
 
@@ -699,7 +705,7 @@ mod tests {
         // Review Focus: the off message must never stand in for this one, on a machine where
         // some other target is off.
         let config = config(&ghostty_and_nvim());
-        let error = select(&config, &Host::reading("linux", None), &[name("nope")]).unwrap_err();
+        let error = select(&config, &Host::of("linux", None), &[name("nope")]).unwrap_err();
         assert_eq!(error.to_string(), "config.toml has no target named `nope`");
     }
 
@@ -707,7 +713,7 @@ mod tests {
     fn an_unknown_host_is_only_an_error_when_a_target_names_a_platform() {
         let plain = config(PLAIN);
         let config = config(&ghostty_and_nvim());
-        let freebsd = Host::reading("freebsd", None);
+        let freebsd = Host::of("freebsd", None);
         // No target names a platform: the question is never asked.
         assert_eq!(select(&plain, &freebsd, &[]).unwrap().targets().len(), 1);
         // One does: the machine is named rather than quietly matching nothing.
@@ -719,9 +725,16 @@ mod tests {
     }
 
     #[test]
+    fn only_naming_a_target_that_runs_everywhere_is_fine_on_an_unknown_host() {
+        let config = config(&ghostty_and_nvim());
+        let selection = select(&config, &Host::of("freebsd", None), &[name("nvim")]).unwrap();
+        assert_eq!(selection.targets().len(), 1);
+    }
+
+    #[test]
     fn an_unknown_host_is_an_error_even_when_the_platform_naming_target_is_not_first() {
         let config = config(&nvim_and_ghostty());
-        let error = select(&config, &Host::reading("freebsd", None), &[]).unwrap_err();
+        let error = select(&config, &Host::of("freebsd", None), &[]).unwrap_err();
         assert_eq!(
             error.to_string(),
             "freebsd is not a platform vanadis knows, and config.toml names one"

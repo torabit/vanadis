@@ -82,7 +82,7 @@ fn rejects_a_name_outside_the_vocabulary() {
 fn a_microsoft_kernel_release_is_wsl() {
     // WSL 2, then WSL 1: `docs/config.md` names both.
     for release in ["6.6.87.2-microsoft-standard-WSL2", "4.4.0-19041-Microsoft"] {
-        let host = Host::reading("linux", Some(release));
+        let host = Host::of("linux", Some(release));
         assert_eq!(host.platform(), Some(Platform::Wsl));
     }
 }
@@ -90,15 +90,15 @@ fn a_microsoft_kernel_release_is_wsl() {
 #[test]
 fn anything_else_is_the_os_itself() {
     // A plain release, an unreadable one, and the two platforms that never read it at all.
-    assert_eq!(Host::reading("linux", Some("6.12.0-generic")).platform(), Some(Platform::Linux));
-    assert_eq!(Host::reading("linux", None).platform(), Some(Platform::Linux));
-    assert_eq!(Host::reading("macos", None).platform(), Some(Platform::MacOs));
-    assert_eq!(Host::reading("windows", None).platform(), Some(Platform::Windows));
+    assert_eq!(Host::of("linux", Some("6.12.0-generic")).platform(), Some(Platform::Linux));
+    assert_eq!(Host::of("linux", None).platform(), Some(Platform::Linux));
+    assert_eq!(Host::of("macos", None).platform(), Some(Platform::MacOs));
+    assert_eq!(Host::of("windows", None).platform(), Some(Platform::Windows));
 }
 
 #[test]
 fn an_os_outside_the_vocabulary_has_no_platform_and_keeps_its_name() {
-    let host = Host::reading("freebsd", None);
+    let host = Host::of("freebsd", None);
     assert_eq!(host.platform(), None);
     assert_eq!(host.os(), "freebsd");
 }
@@ -111,7 +111,7 @@ Expected: FAIL, `Platform` and `Host` are not defined.
 
 - [ ] **Step 3: Implement `src/platform.rs`**
 
-`Host` holds `platform: Option<Platform>` and `os: String`. `Host::reading` is the whole rule
+`Host` holds `platform: Option<Platform>` and `os: String`. `Host::of` is the whole rule
 and `Host::detect` is `Self::reading(std::env::consts::OS, std::fs::read_to_string("/proc/sys/kernel/osrelease").ok().as_deref())`.
 `reading` maps `os` through `Platform::parse`, then, when the result is `Platform::Linux` and the
 release contains `microsoft` case-insensitively, replaces it with `Platform::Wsl`. Match the
@@ -290,7 +290,7 @@ entries. `plain` in the last test is a config whose single target names no platf
 fn a_target_without_platforms_is_selected_everywhere() {
     // config holds one target with no `platforms`
     for os in ["macos", "linux", "windows"] {
-        let selection = select(&config, &Host::reading(os, None), &[]).unwrap();
+        let selection = select(&config, &Host::of(os, None), &[]).unwrap();
         assert_eq!(selection.targets().len(), 1);
         assert_eq!(selection.off(), 0);
     }
@@ -299,11 +299,11 @@ fn a_target_without_platforms_is_selected_everywhere() {
 #[test]
 fn a_target_is_selected_on_a_platform_it_names_and_passed_over_elsewhere() {
     // config holds `ghostty` with platforms = ["macos"] and `nvim` with none
-    let mac = select(&config, &Host::reading("macos", None), &[]).unwrap();
+    let mac = select(&config, &Host::of("macos", None), &[]).unwrap();
     assert_eq!(mac.targets().len(), 2);
     assert_eq!(mac.off(), 0);
 
-    let linux = select(&config, &Host::reading("linux", None), &[]).unwrap();
+    let linux = select(&config, &Host::of("linux", None), &[]).unwrap();
     assert_eq!(linux.targets().len(), 1);
     assert_eq!(linux.targets()[0].name().as_str(), "nvim");
     assert_eq!(linux.off(), 1);
@@ -312,7 +312,7 @@ fn a_target_is_selected_on_a_platform_it_names_and_passed_over_elsewhere() {
 #[test]
 fn wsl_is_not_linux_in_either_direction() {
     // config holds `rio` with platforms = ["wsl"] and `btop` with platforms = ["linux"]
-    let wsl = Host::reading("linux", Some("6.6-microsoft-standard-WSL2"));
+    let wsl = Host::of("linux", Some("6.6-microsoft-standard-WSL2"));
     let selection = select(&config, &wsl, &[]).unwrap();
     assert_eq!(selection.targets().len(), 1);
     assert_eq!(selection.targets()[0].name().as_str(), "rio");
@@ -320,7 +320,7 @@ fn wsl_is_not_linux_in_either_direction() {
 
 #[test]
 fn only_naming_a_target_that_is_off_names_the_platform() {
-    let error = select(&config, &Host::reading("linux", None), &[name("ghostty")]).unwrap_err();
+    let error = select(&config, &Host::of("linux", None), &[name("ghostty")]).unwrap_err();
     assert_eq!(error.to_string(), "ghostty is off on linux");
 }
 
@@ -328,13 +328,13 @@ fn only_naming_a_target_that_is_off_names_the_platform() {
 fn only_naming_a_target_the_config_does_not_define_is_still_unknown() {
     // Review Focus: the off message must never stand in for this one, on a machine where
     // some other target is off.
-    let error = select(&config, &Host::reading("linux", None), &[name("nope")]).unwrap_err();
+    let error = select(&config, &Host::of("linux", None), &[name("nope")]).unwrap_err();
     assert_eq!(error.to_string(), "config.toml has no target named `nope`");
 }
 
 #[test]
 fn an_unknown_host_is_only_an_error_when_a_target_names_a_platform() {
-    let freebsd = Host::reading("freebsd", None);
+    let freebsd = Host::of("freebsd", None);
     // No target names a platform: the question is never asked.
     assert_eq!(select(&plain, &freebsd, &[]).unwrap().targets().len(), 1);
     // One does: the machine is named rather than quietly matching nothing.

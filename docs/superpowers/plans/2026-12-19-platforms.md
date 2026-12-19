@@ -208,8 +208,12 @@ Expected: FAIL, `platforms` is an unknown key and `Problem::Platform` is not def
 
 - [ ] **Step 3: Implement the key**
 
-Add `platforms: Option<Platforms>` to `Target` and the accessor. In `Parse::target`, give
-`"platforms"` its own match arm beside `"themes"`, reading through a new
+Add `platforms: Option<Platforms>` to `Target` and the accessor. In `Parse::target`, add
+`"platforms"` to the no-op group `"name" | "template" | "output" | "reload"` at
+`src/config.rs:533`, **not** an arm of its own beside `"themes"`: `themes` is read inline in
+that loop, while `reload` is read afterwards by `Parse::reload` and so is listed as a no-op.
+A `platforms` arm that type-checked in the loop would report the problem twice, and
+`rejects_platforms_that_is_not_an_array` asserts exactly one. Read it afterwards through a new
 `Parse::platforms(&mut self, table: &Table) -> Option<Platforms>` modelled on `Parse::reload`
 (`src/config.rs:577`): a non-array is `self.wrong_type("targets.platforms", at, item)`, a
 non-string element is `Problem::Type` with the same key, a string that `Platform::parse`

@@ -351,13 +351,8 @@ fn off_and_kept(host: Platform) -> String {
 #[test]
 fn check_passes_over_a_target_this_machine_does_not_run() {
     // A target off on this machine is not a `missing` finding, and the count says so.
-    let Some(host) = host_platform() else {
-        eprintln!(
-            "SKIPPED check_passes_over_a_target_this_machine_does_not_run: this machine's \
-             OS is outside the four platforms vanadis knows"
-        );
-        return;
-    };
+    let host =
+        host_platform().expect("this machine's OS is outside the four platforms vanadis knows");
     let (config, state) = platforms_tree("check-platforms-off", &off_and_kept(host));
     let applied = vanadis(&config, &state, &["apply", "paper-light"]);
     assert!(applied.status.success(), "{}", stderr(&applied));
@@ -373,7 +368,8 @@ fn check_passes_over_a_target_this_machine_does_not_run() {
 
 #[test]
 fn check_says_nothing_extra_when_it_passes_over_nothing() {
-    let (config, state) = tree("check-platforms-none-off", "platforms-plain");
+    let toml = platforms_config(&[("one", None), ("two", None)]);
+    let (config, state) = platforms_tree("check-platforms-none-off", &toml);
     let applied = vanadis(&config, &state, &["apply", "paper-light"]);
     assert!(applied.status.success(), "{}", stderr(&applied));
 
@@ -385,13 +381,8 @@ fn check_says_nothing_extra_when_it_passes_over_nothing() {
 #[test]
 fn check_on_a_config_of_only_foreign_targets_is_clean() {
     // Review Focus: "checked 0 targets, N off on {host}", exit 0.
-    let Some(host) = host_platform() else {
-        eprintln!(
-            "SKIPPED check_on_a_config_of_only_foreign_targets_is_clean: this machine's OS \
-             is outside the four platforms vanadis knows"
-        );
-        return;
-    };
+    let host =
+        host_platform().expect("this machine's OS is outside the four platforms vanadis knows");
     let elsewhere = foreign(host);
     let toml = platforms_config(&[("one", Some(elsewhere)), ("two", Some(elsewhere))]);
     let (config, state) = platforms_tree("check-platforms-foreign", &toml);
@@ -406,13 +397,8 @@ fn check_on_a_config_of_only_foreign_targets_is_clean() {
 
 #[test]
 fn check_only_naming_an_off_target_fails_and_names_the_platform() {
-    let Some(host) = host_platform() else {
-        eprintln!(
-            "SKIPPED check_only_naming_an_off_target_fails_and_names_the_platform: this \
-             machine's OS is outside the four platforms vanadis knows"
-        );
-        return;
-    };
+    let host =
+        host_platform().expect("this machine's OS is outside the four platforms vanadis knows");
     let (config, state) = platforms_tree("check-platforms-only-off", &off_and_kept(host));
     let output = vanadis(
         &config,

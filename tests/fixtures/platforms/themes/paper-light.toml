@@ -1,3 +1,7 @@
+# Driven by tests/apply.rs, tests/check.rs and tests/render.rs, through the `platforms_tree`
+# helper each of them defines. There is no checked-in config.toml here: each test writes the
+# one it needs, built from the host's own platform through `platforms_config`.
+
 [meta]
 format = 1
 name = "Paper Light"

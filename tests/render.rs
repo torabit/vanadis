@@ -167,13 +167,8 @@ fn render_target_is_not_filtered_by_platform() {
     // Review Focus: `render --target ghostty` on a machine `ghostty` is off on still prints
     // the rendered template and exits zero. `render --target` writes nothing, so it is the
     // harmless half of inspecting a target from a machine that does not run it.
-    let Some(host) = host_platform() else {
-        eprintln!(
-            "SKIPPED render_target_is_not_filtered_by_platform: this machine's OS is \
-             outside the four platforms vanadis knows"
-        );
-        return;
-    };
+    let host =
+        host_platform().expect("this machine's OS is outside the four platforms vanadis knows");
     let toml = platforms_config(&[("ghostty", Some(foreign(host)))]);
     let (config, state) = platforms_tree("render-platforms-off", &toml);
 

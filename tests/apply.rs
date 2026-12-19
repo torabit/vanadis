@@ -570,13 +570,8 @@ fn does_not_follow_an_output_that_is_itself_a_link() {
 
 #[test]
 fn apply_writes_nothing_for_a_target_this_machine_does_not_run() {
-    let Some(host) = host_platform() else {
-        eprintln!(
-            "SKIPPED apply_writes_nothing_for_a_target_this_machine_does_not_run: this \
-             machine's OS is outside the four platforms vanadis knows"
-        );
-        return;
-    };
+    let host =
+        host_platform().expect("this machine's OS is outside the four platforms vanadis knows");
     let toml = platforms_config(&[("ghostty", Some(foreign(host))), ("nvim", Some(host))]);
     let (config, state) = platforms_tree("apply-platforms-off", &toml);
 
@@ -584,17 +579,13 @@ fn apply_writes_nothing_for_a_target_this_machine_does_not_run() {
     assert!(output.status.success(), "{}", stderr(&output));
     assert!(!config.join("out/ghostty.conf").exists());
     assert!(config.join("out/nvim.conf").exists());
+    assert_eq!(stdout(&output), "applied paper-light\nwrote nvim\n");
 }
 
 #[test]
 fn apply_on_a_config_of_only_foreign_targets_writes_the_state_file() {
-    let Some(host) = host_platform() else {
-        eprintln!(
-            "SKIPPED apply_on_a_config_of_only_foreign_targets_writes_the_state_file: this \
-             machine's OS is outside the four platforms vanadis knows"
-        );
-        return;
-    };
+    let host =
+        host_platform().expect("this machine's OS is outside the four platforms vanadis knows");
     let elsewhere = foreign(host);
     let toml = platforms_config(&[("one", Some(elsewhere)), ("two", Some(elsewhere))]);
     let (config, state) = platforms_tree("apply-platforms-foreign", &toml);
